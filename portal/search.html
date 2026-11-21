@@ -14601,10 +14601,10 @@ function renderDbResultsBar(shown){
     time,
     `${fmtN(dbr.reads)} read${dbr.reads === 1 ? '' : 's'}`,
   ];
-  const cap = dbr.nameCap ? ` More than ${fmtN(SERVER_NAME_MAX)} companies have this name: add a filter.`
-    : dbr.capped ? ` Showing the first ${fmtN(SERVER_SEARCH_MAX)}${dbr.total ? ` of ${fmtN(dbr.total)}` : ''}: more than ${fmtN(SERVER_SEARCH_MAX)}, add a filter or use Load all.` : '';
+  const cap = dbr.nameCap ? ` · More than ${fmtN(SERVER_NAME_MAX)} companies have this name: add a filter.`
+    : dbr.capped ? ` · Showing the first ${fmtN(SERVER_SEARCH_MAX)}${dbr.total ? ` of ${fmtN(dbr.total)}` : ''}: more than ${fmtN(SERVER_SEARCH_MAX)}, add a filter or use Load all.` : '';
   const one = dbr.ids.size === 1 ? dbr.hits.get([...dbr.ids][0]) : '';
-  document.getElementById('dbResultsLabel').textContent = parts.join(' · ') + (one && !['Name', 'Loaded', dbr.label].includes(one) ? ` · ${one}` : '') + cap;
+  document.getElementById('dbResultsLabel').textContent = parts.join(' · ') + (one && !['Name', 'Loaded', 'NIF', 'Tax id', dbr.label].includes(one) ? ` · ${one}` : '') + cap;
 }
 document.getElementById('dbResultsBackBtn').addEventListener('click', leaveDbResults);
 document.getElementById('dbResultsExportBtn').addEventListener('click', () => { exportResultsOnly = true; openExportFields(); });
