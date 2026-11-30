@@ -2296,12 +2296,15 @@
           <span>via ${esc(t.senderId || '—')}</span>${t.owner ? `<span>${esc(OWNER_LABEL[t.owner] || t.owner)}</span>` : ''}
           ${threadPill(t)}${t.campaignId ? `<button type="button" class="pill pill--info" id="campInfoBtn" style="border:0;cursor:pointer;" title="Show the campaign">📣 ${esc(campaigns.find(c => c.id === t.campaignId)?.name || 'Campaign')}${t.pathName ? ' · ' + esc(t.pathName) : ''}</button>` : ''}${t.isTest ? '<span class="pill pill--test">TEST</span>' : ''}${(t.forwards || []).length ? `<span class="hint" title="${esc(t.forwards.map(f => `${f.to} (by ${f.by})`).join(', '))}">forwarded to ${esc(t.forwards.map(f => localPart(f.to)).join(', '))}</span>` : ''}</div>
         ${t.recipientIssue ? `<div class="banner banner--warn" style="margin:8px 0 4px;"><span>An email in this conversation to several people bounced for one of them (Resend doesn't say which), so nobody was put on the suppression list. Addresses: ${esc((t.recipientIssue.addresses || []).join(', '))}.</span></div>` : ''}
+        ${closeHint(t) ? `<div class="hint" id="closeHint" style="margin:6px 0 0;">${esc(closeHint(t))}</div>` : ''}
         <div class="hint" id="sibLine" style="margin:6px 0 0;"></div>
         <div id="replyContacts" style="margin:6px 0 0;"></div>
         <div id="relLine" style="margin:6px 0 0;"></div>
         <div class="hint" id="coFilesLine" style="margin:6px 0 0;"></div>
         <div class="actions" style="margin:6px 0 2px;"><button class="btn btn--ghost btn--sm" id="fwdBtn" data-perm="out.write" title="Send this whole conversation to a team member (or yourself)">↪ Forward</button>
-          <button class="btn btn--ghost btn--sm" id="taskBtn" data-perm="out.tasks" title="Plan a call or other task for this company — or record one that already happened">＋ Task or activity</button></div>
+          <button class="btn btn--ghost btn--sm" id="taskBtn" data-perm="out.tasks" title="Plan a call or other task for this company — or record one that already happened">＋ Task or activity</button>${isOn('outreach.threadClose') ? (plainClosed(t)
+            ? '<button class="btn btn--ghost btn--sm" id="reopenBtn" data-perm="out.write" title="Back to Replied, Waiting or Sent, as the conversation stands">↺ Reopen</button>'
+            : t.status !== 'closed' ? '<button class="btn btn--ghost btn--sm" id="closeBtn" data-perm="out.write" title="The conversation is finished: out of Needs our reply and Waiting, into Closed. Nobody is suppressed.">✓ Close</button>' : '') : ''}</div>
         <div class="classify"><span class="classify__label">Classify</span>${CATEGORIES.map(([k, l]) =>
           `<button class="chip${t.responseCategory === k ? ' on' : ''}" data-cat="${k}" data-perm="out.write">${esc(l)}</button>`).join('')}${t.responseCategory && t.responseCategory !== 'excluded' && isOn('outreach.multiRecipient') ? '<button class="chip" data-cat="" data-perm="out.write" title="Remove the classification">Clear</button>' : ''}</div>`;
       $('viewHead').querySelectorAll('[data-cat]').forEach(b => b.addEventListener('click', () => classify(t, b.dataset.cat)));
@@ -2315,6 +2318,8 @@
       $('fwdBtn')?.addEventListener('click', () => openForward(t));
       $('campInfoBtn')?.addEventListener('click', () => openCampaignInfo(t));
       $('taskBtn')?.addEventListener('click', () => openThreadTask(t));
+      $('closeBtn')?.addEventListener('click', () => openCloseThread(t));
+      $('reopenBtn')?.addEventListener('click', (e) => reopenThread(t, e.currentTarget));
     }
 
     // Own task or activity (12 Oct): plan a call / LinkedIn / WhatsApp / letter /
@@ -2455,9 +2460,54 @@
       }
       sync();
     }
+    // 30 Nov (outreach.threadClose, André): Close a conversation without suppressing anyone. The server (thread_close.js) closes,
+    // reopens, stops the campaign if asked and logs the company activity; a new email in the conversation reopens it by itself.
+    const plainClosed = (t) => t?.status === 'closed' && t.closedReason === 'done' && t.responseCategory !== 'excluded';
+    const whoName = (e) => { const m = (window.teamDir || []).find(x => String(x.contactEmail || '').toLowerCase() === String(e || '').toLowerCase()); return m?.label || (String(e || '').includes('@') ? localPart(e) : (e || 'someone')); };
+    const onDay = (ts) => ts ? dayFmt.format(new Date(tsMs(ts))) : '';
+    function closeLine(t, c = t) {
+      const at = c.closedAt || c.at, by = c.closedBy || c.by, note = c.closedNote ?? c.note;
+      return `Closed${at ? ' ' + onDay(at) : ''}${by ? ' by ' + whoName(by) : ''}${note ? ': ' + note : ''}`;
+    }
+    function closeHint(t) {
+      if (!isOn('outreach.threadClose')) return '';
+      if (plainClosed(t)) return closeLine(t) + '.';
+      if (t.reopenedAt && t.status !== 'closed') return `Reopened ${onDay(t.reopenedAt)} by ${String(t.reopenedBy || '').includes('@') ? whoName(t.reopenedBy) : (t.reopenedBy || 'a new email')}.${t.lastClose?.at ? ' ' + closeLine(t, t.lastClose) + '.' : ''}`;
+      return '';
+    }
+    function openCloseThread(t) {
+      openModal('Close this conversation', `
+        <p class="hint" style="margin-top:0;">It leaves Needs our reply and Waiting for company and goes to Closed. Nobody is put on the suppression list. If they write again, it opens again by itself.</p>
+        <div class="field"><label for="closeNote">Why (optional)</label><input type="text" id="closeNote" maxlength="300" placeholder="e.g. Test, Not for us, Continued by phone"></div>
+        <label class="checkline" id="closeStopWrap" style="opacity:.55;"><input type="checkbox" id="closeStop" disabled> <span>Also stop the campaign for this company <span class="hint" id="closeStopHint">${t.companyId ? '(checking…)' : '(no company)'}</span></span></label>
+        ${t.companyId && !t.isTest ? '<p class="hint">A line goes into the company’s activities, with the reason.</p>' : ''}`,
+        async () => {
+          const stop = !!$('closeStop')?.checked && !$('closeStop').disabled;
+          const r = (await callSend({ action: 'closeThread', threadId: t.id, note: $('closeNote').value.trim(), ...(stop ? { stopCampaign: true } : {}) })).data;
+          toast('Closed. It comes back to the Inbox if they write again.' + (r.stoppedCampaigns ? ' The company’s campaign is stopped.' : ''));
+          return true;
+        }, 'Close');
+      // The checkbox can be ticked only while the company has a running sequence (off by default).
+      if (!t.companyId) return;
+      getDocs(query(collection(db, 'outreachEnrolments'), where('companyId', '==', t.companyId))).then(snap => {
+        addReads(snap.size || 1); refreshReads();
+        if (!$('closeStop')) return;
+        const live = snap.docs.map(d => d.data()).filter(e => LIVE_ENROL.includes(e.status) && !!e.isTest === !!t.isTest);
+        if (!live.length) { $('closeStopHint').textContent = '(not in a running campaign)'; return; }
+        $('closeStop').disabled = false; $('closeStopWrap').style.opacity = '';
+        $('closeStopHint').textContent = `(${[...new Set(live.map(e => '“' + (e.campaignName || 'campaign') + '”'))].join(', ')}: ends its automatic emails)`;
+      }).catch(() => { if ($('closeStopHint')) $('closeStopHint').textContent = '(could not check the campaigns)'; });
+    }
+    async function reopenThread(t, btn) {
+      const unbusy = busyBtn(btn, 'Reopening…');
+      try { const r = (await callSend({ action: 'reopenThread', threadId: t.id })).data; toast(`Reopened: ${THREAD_PILL[r.status]?.[0] || r.status}.`); }
+      catch (e) { toast('Could not reopen: ' + errText(e)); }
+      finally { unbusy(); }
+    }
     // I17: closed — and why (spam complaint / unsubscribed).
     function threadPill(t) {
       if (t.status !== 'closed') return pill(THREAD_PILL, t.status);
+      if (t.closedReason === 'done') return `<span class="pill" title="${esc(closeLine(t))}">Closed</span>`; // 30 Nov (outreach.threadClose): closed with Close
       const why = t.closedReason === 'complaint' ? 'spam complaint' : (t.closedReason === 'unsubscribed' || t.unsubscribedAt) ? 'unsubscribed' : '';
       return `<span class="pill${why === 'spam complaint' ? ' pill--bad' : ''}">Closed${why ? ': ' + why : ''}</span>`;
     }
@@ -3930,7 +3980,7 @@
       $('modalSave').onclick = async () => {
         $('modalErr').hidden = true;
         // Spinner + "Saving…" while it works (V7); the label follows the button.
-        const BUSY_LABEL = { Postpone: 'Postponing…', Save: 'Saving…', Create: 'Creating…', Forward: 'Forwarding…', Send: 'Sending…', Add: 'Adding…', Delete: 'Deleting…', Archive: 'Archiving…', 'Go live': 'Going live…' };
+        const BUSY_LABEL = { Postpone: 'Postponing…', Save: 'Saving…', Create: 'Creating…', Forward: 'Forwarding…', Send: 'Sending…', Add: 'Adding…', Delete: 'Deleting…', Archive: 'Archiving…', 'Go live': 'Going live…', Close: 'Closing…' };
         const unbusy = busyBtn($('modalSave'), BUSY_LABEL[saveLabel] || 'Working…');
         try { if (await onSave()) closeModal(); }
         catch (e) { modalError(e.message || String(e)); }

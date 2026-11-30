@@ -22,6 +22,8 @@
 //   { action: "approveDraft", messageId, subject?, body? }  → sent now, from the chosen address,
 //                                                            every check run again
 //   { action: "returnDraft", messageId, note? }             → back to the writer with a note
+//   { action: "closeThread", threadId, note?, stopCampaign? } / { action: "reopenThread", threadId }
+//                                                           → 30 Nov (outreach.threadClose): see thread_close.js
 
 const P = require("../access/perms"); // team access: who may call what
 const { onCall } = require("firebase-functions/v2/https");
@@ -297,6 +299,11 @@ exports.outreachSend = onCall({ region: REGION, memory: "1GiB", timeoutSeconds: 
     return action === "approveDraft" ? approveDraft(request, callerEmail) : returnDraft(request, callerEmail);
   }
   if (action === "inviteUpdate" || action === "inviteCancel") return inviteChange(request, callerEmail, action === "inviteCancel");
+  // 30 Nov (outreach.threadClose): Close / Reopen a conversation without suppressing anyone (thread_close.js checks switch and role)
+  if (action === "closeThread" || action === "reopenThread") {
+    const TC = require("./thread_close");
+    return action === "closeThread" ? TC.closeThread(request, callerEmail) : TC.reopenThread(request, callerEmail);
+  }
   if (action === "forward") {
     if (!P.hasPerm(request, "out.send") && !P.hasPerm(request, "out.draft")) fail("permission-denied", "not_admin", "You don't have permission to forward emails.");
     return forwardThread(request, callerEmail);

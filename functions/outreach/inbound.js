@@ -229,6 +229,7 @@ async function handleReceived(data) {
   if (!autoReply) {
     threadUpd.status = "replied";
     if (!thread.repliedAt) threadUpd.repliedAt = Timestamp.now();
+    Object.assign(threadUpd, await require("./thread_close").reopenOnEmail(thread, "reply")); // 30 Nov (outreach.threadClose): closed with Close → reopened, saying by what
   }
   await threadRef.update(threadUpd);
 

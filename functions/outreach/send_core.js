@@ -405,7 +405,9 @@ async function deliverEmail(p, { campaign = null } = {}) {
   // for the prospect — it doesn't close an unread inbound message.
   // 19 Oct: a reply to someone new (João instead of geral@) is remembered on the conversation.
   const replyAddrs = isReply ? [...(p.toList || [to]), ...(p.ccList || [])].map(normEmail).filter(Boolean) : [];
+  const reopened = isReply ? await require("./thread_close").reopenOnEmail(p.thread, campaign ? "campaign" : "ours") : {}; // 30 Nov (outreach.threadClose)
   await threadRef.update({
+    ...reopened,
     lastMessageAt: sentAt, lastDirection: "out",
     ...(replyAddrs.length ? { addresses: FieldValue.arrayUnion(...replyAddrs) } : {}),
     status: isReply && !campaign ? "waiting" : "open",
