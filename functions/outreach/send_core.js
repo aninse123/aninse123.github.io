@@ -305,6 +305,10 @@ const Usage = require("../usage"); // Team & access → Usage (best-effort count
 async function deliverEmail(p, { campaign = null } = {}) {
   const { isReply, isTest, messageRef, messageId, thread, companyId, company, senderId, sender, to, toDomain, headers } = p;
   let { threadRef } = p;
+  // 30 Nov (switch outreach.plainText, André): plain text only, no HTML copy — Outlook / Hotmail spam audits. Attachments (documents,
+  // calendar invites) go as before. Production setting; Test = test sends only. The message record keeps what was really sent.
+  const plainSt = await require("../features").jobState("outreach.plainText").catch(() => "off");
+  if (plainSt === "on" || (plainSt === "test" && isTest)) p = { ...p, html: null };
   // 27 Oct: a campaign email retried after Resend refused it goes into the conversation
   // the failed try left — one company, one email, one conversation — not a new one.
   if (!isReply && campaign?.enrolmentId) {
@@ -360,7 +364,7 @@ async function deliverEmail(p, { campaign = null } = {}) {
       ...(p.ccList && p.ccList.length ? { cc: p.ccList } : {}),
       subject: p.subject,
       text: p.text,
-      html: p.html,
+      ...(p.html ? { html: p.html } : {}),
       headers,
       ...(p.attachments?.length ? { attachments: await Files.payload(p.attachments) } : {}), // 3 Nov: the bytes, read from Storage now
       tags: [{ name: "om", value: messageId }],
