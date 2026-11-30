@@ -62,6 +62,9 @@
     .seg-rep { background: var(--s-rep); }
     .seg-in  { background: var(--s-in); }
     .seg-oth { background: var(--s-oth); }
+    /* 30 Nov (outreach.audienceSplit): the daily chart by audience (companies, people, test; days before the counters: all emails). */
+    :root { --s-co: #0f7c86; --s-pp: #8b5cf6; --s-tst: #9ca3af; --s-all: #64748b; }
+    .seg-co { background: var(--s-co); } .seg-pp { background: var(--s-pp); } .seg-tst { background: var(--s-tst); } .seg-all { background: var(--s-all); }
     .usage__bar .usage__seg + .usage__seg { box-shadow: inset 2px 0 0 var(--white); }
     /* Over the target: keep the series colours readable, flag it with a red outline (the number turns red too). */
     .usage__bar.over { box-shadow: 0 0 0 2px var(--danger); }
@@ -578,6 +581,10 @@
             <option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option>
             <option value="90">Last 90 days</option><option value="0">All time</option>
           </select>
+          <label class="usage__label" for="mAudience" data-feature="outreach.audienceSplit">Audience</label>
+          <select id="mAudience" data-feature="outreach.audienceSplit" title="Companies: emails with a Search CRM company. People: emails with no company (lists, people campaigns, investor updates, one-to-one).">
+            <option value="companies" selected>Companies</option><option value="people">People</option><option value="all">All</option>
+          </select>
           <label class="checkline" style="margin:0;"><input type="checkbox" id="mTest"> <span>Include test emails</span></label>
           <span class="note" id="mNote"></span>
           <button class="btn btn--ghost btn--sm" id="mRefresh" style="margin-left:auto;">Refresh</button>
@@ -589,7 +596,7 @@
         <div class="card" style="margin-top:16px;">
           <div class="toolbar" style="border-radius:var(--radius) var(--radius) 0 0;">
             <label class="usage__label" for="mGroup">Breakdown by</label>
-            <select id="mGroup"><option value="owner">Person</option><option value="sender">Sender address</option><option value="template">Template · variant</option><option value="campaign">Campaign</option><option value="campaignPath" data-feature="outreach.paths">Campaign · path</option><option value="week">Week</option></select>
+            <select id="mGroup"><option value="owner">Person</option><option value="sender">Sender address</option><option value="template">Template · variant</option><option value="campaign">Campaign</option><option value="campaignPath" data-feature="outreach.paths">Campaign · path</option><option value="week">Week</option><option value="audience" data-feature="outreach.audienceSplit">Audience</option></select>
           </div>
           <div class="table-wrap">
             <table>
@@ -604,8 +611,8 @@
             <h2 style="font-family:var(--font-serif);font-size:1.1rem;color:var(--primary);font-weight:600;">Emails per day — last 30 days</h2>
             <button class="btn btn--ghost btn--sm" id="mChartTable" aria-pressed="false">Show as table</button>
           </div>
-          <p class="hint" style="margin:4px 0 10px;">Everything the Resend account handled each UTC day, against the free plan's 100. "Other" is warm-up and investor emails, known only on days the portal sent something.</p>
-          <div class="usage__legend" style="margin-bottom:8px;">
+          <p class="hint" id="mChartHint" style="margin:4px 0 10px;">Everything the Resend account handled each UTC day, against the free plan's 100. "Other" is warm-up and investor emails, known only on days the portal sent something.</p>
+          <div class="usage__legend" id="mChartLegend" style="margin-bottom:8px;">
             <span><i class="seg-out"></i>Outreach</span><span><i class="seg-rep"></i>Replies</span><span><i class="seg-in"></i>Received</span><span><i class="seg-oth"></i>Other</span>
           </div>
           <div class="chart" id="mChart"></div>
@@ -860,6 +867,7 @@
     import { MAX_FILES, MAX_EACH, MAX_TOTAL, TYPES, extOf, safeName, contentTypeFor, fmtSize, fileProblem, ZONES, zoneToUtc, isEmail, mergeGuests, buildIcs } from './attachments.js'; // 3 Nov: files on outgoing email, calendar invites
     import { extractContacts, compareContacts, guessPerson } from './reply-contacts.js'; // 3 Nov: contact details found in a reply
     import { isUnreadFor, readKeyOf } from './read-state.js'; // 3 Nov: read state per person
+    import { audienceOf, inAudience, dailySplit } from './audience.js'; // 30 Nov (outreach.audienceSplit): companies / people
     import { addressLines, letterAddressParts } from './company-primary.js'; // 3 Nov: the envelope address = street, then postcode and municipality, never repeated
     import { ELSE_PATH, MAX_PATHS, MAX_PATH_STEPS, pathsOf, hasPaths, stepsOfPath, stepsFor, PATH_FIELDS, fieldOf, OPS, defaultFilter, parseAmount, amountText, amountReadback, placeholderOf, pathCountText, pathIdOf, isLeftOut, rollupByCompany, repliesByCompany, REPLY_LABEL, firstReplyDelays, START_LABEL, splitShares, startQueue, pathResults, pathCondText, pathColor, pathsTreeHtml, TREE_CSS } from './campaign-paths.js'; // 27 Oct (outreach.paths)
     document.head.insertAdjacentHTML('beforeend', `<style>${TREE_CSS}</style>`);
@@ -1730,7 +1738,8 @@
       $('usageToday').style.color = total >= target ? 'var(--danger)' : '';
       $('usageLegend').innerHTML =
         `<span><i class="seg-out"></i>Outreach ${num(out)}</span><span><i class="seg-rep"></i>Replies ${num(rep)}</span>` +
-        `<span><i class="seg-in"></i>Received ${num(rin)}</span><span><i class="seg-oth"></i>Other ${num(other)}</span>`;
+        `<span><i class="seg-in"></i>Received ${num(rin)}</span><span><i class="seg-oth"></i>Other ${num(other)}</span>` +
+        (isOn('outreach.audienceSplit') && dailyDoc.byAudience ? (() => { const a = dailySplit(dailyDoc); return `<span style="flex-basis:100%;height:0"></span><span><i class="seg-co"></i>Companies ${num(a.companies)}</span><span><i class="seg-pp"></i>People ${num(a.people)}</span>${a.test ? `<span><i class="seg-tst"></i>Test ${num(a.test)}</span>` : ''}${a.unsplit ? `<span><i class="seg-all"></i>Before the split ${num(a.unsplit)}</span>` : ''}`; })() : ''); // 30 Nov (outreach.audienceSplit)
       $('usageBar').title = `Resend account today: ${total} of ${target}. Outreach ${out} · replies ${rep} · received ${rin} · other (warm-up, investor emails) ${other}. Automations limit: ${settings?.automationBudget || 80}/day.`;
       const monthToday = usageDoc.resendMonthlyUsed;
       const month = monthToday ?? lastKnownMonthly;
@@ -3675,7 +3684,7 @@
       resizeTimer = setTimeout(() => { if (metricsData && !$('panel-metrics').hidden) renderDailyChart(); }, 150);
     });
     function setupMetrics() {
-      ['mPeriod', 'mTest'].forEach(id => $(id).addEventListener('change', renderMetrics));
+      ['mPeriod', 'mTest', 'mAudience'].forEach(id => $(id).addEventListener('change', renderMetrics));
       $('mGroup').addEventListener('change', renderBreakdown);
       $('mRefresh').addEventListener('click', () => { metricsData = null; loadMetrics(); });
       $('mChartTable').addEventListener('click', () => {
@@ -3692,7 +3701,7 @@
       if (metricsData) { renderMetrics(); return; }
       $('mKpis').innerHTML = '<div class="empty">Loading…</div>';
       try {
-        const [th, ms, dl, us, um, an] = await Promise.all([
+        const [th, ms, dl, us, um, an, pSnap] = await Promise.all([
           getDocs(query(collection(db, 'outreachThreads'), orderBy('firstTouchAt', 'desc'), limit(3000))),
           getDocs(query(collection(db, 'outreachMessages'), where('direction', '==', 'out'), orderBy('createdAt', 'desc'), limit(3000))),
           // Doc ids are UTC dates (YYYY-MM-DD), so a range on the id needs no
@@ -3703,8 +3712,10 @@
           getDocs(query(collection(db, 'outreachThreads'), where('unmatched', '==', true), orderBy('lastMessageAt', 'desc'), limit(500))),
           // 13 Nov (outreach.callResults): answers by phone / in person / by message with a result (on the enrolments), last 12 months.
           isOn('outreach.callResults') ? getDocs(query(collection(db, 'outreachEnrolments'), where('answer.at', '>=', new Date(Date.now() - 366 * 86400000)), limit(2000))) : Promise.resolve({ size: 0, docs: [] }),
+          // 30 Nov (outreach.audienceSplit, M7): Send Email from the Investor CRM / Network (no conversation in Outreach).
+          isOn('outreach.audienceSplit') ? getDocs(query(collection(db, 'outreachPeopleSends'), orderBy('at', 'desc'), limit(2000))) : Promise.resolve({ size: 0, docs: [] }),
         ]);
-        addReads((th.size || 1) + (ms.size || 1) + (dl.size || 1) + (us.size || 1) + (um.size || 1) + (an.size || 0)); refreshReads();
+        addReads((th.size || 1) + (ms.size || 1) + (dl.size || 1) + (us.size || 1) + (um.size || 1) + (an.size || 0) + (pSnap.size || 0)); refreshReads();
         const byId = (snap) => Object.fromEntries(snap.docs.map(d => [d.id, d.data()]));
         metricsData = {
           threads: th.docs.map(d => ({ id: d.id, ...d.data() })),
@@ -3712,6 +3723,7 @@
           daily: byId(dl), usage: byId(us),
           unmatched: um.docs.map(d => ({ id: d.id, ...d.data() })),
           answers: an.docs.map(d => ({ id: d.id, ...d.data() })),
+          peopleSends: pSnap.docs.map(d => ({ id: d.id, ...d.data() })),
         };
         renderMetrics();
       } catch (e) { $('mKpis').innerHTML = `<div class="empty">Couldn't load metrics: ${esc(e.message)}</div>`; }
@@ -3719,18 +3731,23 @@
 
     // Threads started by the portal in the period (the denominator of every
     // rate — spec §9: credited to the first-touch template, variant and sender).
-    function metricsScope() {
+    // 30 Nov (outreach.audienceSplit): Companies / People / All — 'all' when the switch is off (as before).
+    const metricsAudience = () => (isOn('outreach.audienceSplit') ? ($('mAudience').value || 'companies') : 'all');
+    function metricsScope({ allAudiences = false } = {}) {
       const days = Number($('mPeriod').value), withTest = $('mTest').checked;
       const since = days ? Date.now() - days * 86400000 : 0;
+      const aud = allAudiences ? 'all' : metricsAudience();
       // 27 Oct: a conversation whose email failed at Resend (never went out) isn't a first email.
-      const threads = metricsData.threads.filter(t => t.firstTouchAt && t.status !== 'failed' && tsMs(t.firstTouchAt) >= since && (withTest || !t.isTest));
-      const messages = metricsData.messages.filter(m => tsMs(m.createdAt) >= since && (withTest || !m.isTest) && m.via !== 'gmail');
+      const threads = metricsData.threads.filter(t => t.firstTouchAt && t.status !== 'failed' && tsMs(t.firstTouchAt) >= since && (withTest || !t.isTest) && inAudience(t, aud));
+      const messages = metricsData.messages.filter(m => tsMs(m.createdAt) >= since && (withTest || !m.isTest) && m.via !== 'gmail' && inAudience(m, aud));
       // 13 Nov (outreach.callResults): companies that answered with a result in the period and never had an email conversation —
       // not part of the email rates (they had no first email), shown on their own tile; once per company.
       const emailed = new Set(metricsData.threads.map(t => t.companyId).filter(Boolean)), noEmail = new Map();
-      (metricsData.answers || []).filter(e => e.companyId && e.answer && tsMs(e.answer.at) >= since && (withTest || !e.isTest) && !emailed.has(e.companyId))
+      (metricsData.answers || []).filter(e => e.companyId && e.answer && tsMs(e.answer.at) >= since && (withTest || !e.isTest) && !emailed.has(e.companyId) && inAudience(e, aud))
         .forEach(e => { if (!noEmail.has(e.companyId)) noEmail.set(e.companyId, e.answer); });
-      return { threads, messages, withTest, noEmail: [...noEmail.values()] };
+      // M7: one-to-one emails from the Investor CRM / Network in the period (kind "outreach"; Admin notices are "notice").
+      const oneToOne = (metricsData.peopleSends || []).filter(x => x.kind === 'outreach' && tsMs(x.at) >= since && (withTest || !x.isTest));
+      return { threads, messages, withTest, noEmail: [...noEmail.values()], aud, oneToOne };
     }
 
     function threadStats(list) {
@@ -3789,9 +3806,10 @@
 
     function renderMetrics() {
       if (!metricsData) return;
-      const { threads, messages, withTest, noEmail } = metricsScope();
+      const { threads, messages, withTest, noEmail, aud, oneToOne } = metricsScope();
       const testOnly = !withTest && !metricsData.threads.some(t => !t.isTest && t.firstTouchAt);
       $('mNote').textContent = testOnly ? 'Only test emails so far — tick "Include test emails" to see them.' : '';
+      if (isOn('outreach.audienceSplit') && !testOnly) $('mNote').textContent = { companies: 'Companies: emails with a Search CRM company.', people: 'People: emails with no company (lists, people campaigns, investor updates, one-to-one).', all: 'Companies and people together.' }[aud] || '';
 
       const st = threadStats(threads);
       renderOwnerMetrics(threads); // 22 Oct (outreach.ownerAware)
@@ -3801,7 +3819,10 @@
       const complained = sent.filter(m => m.status === 'complained').length;
       const opened = sent.filter(m => m.firstOpenedAt).length, clicked = sent.filter(m => m.firstClickedAt).length;
       // 3 Nov (outreach.companyCounts): per company, first answer of any kind (email, call, visit…) since the first touch
-      const replyTimes = isOn('outreach.companyCounts') ? firstReplyDelays(threads) : threads.filter(t => t.repliedAt).map(t => tsMs(t.repliedAt) - tsMs(t.firstTouchAt)).sort((a, b) => a - b);
+      const perThread = (list) => list.filter(t => t.repliedAt).map(t => tsMs(t.repliedAt) - tsMs(t.firstTouchAt));
+      // 30 Nov (outreach.audienceSplit): companies once per company (as before); people have no company, so once per conversation.
+      const replyTimes = isOn('outreach.companyCounts') && isOn('outreach.audienceSplit') ? [...firstReplyDelays(threads.filter(t => audienceOf(t) === 'companies')), ...perThread(threads.filter(t => audienceOf(t) === 'people'))].sort((a, b) => a - b)
+        : isOn('outreach.companyCounts') ? firstReplyDelays(threads) : perThread(threads).sort((a, b) => a - b);
       const median = replyTimes.length ? replyTimes[Math.floor(replyTimes.length / 2)] : null;
       const dur = (ms) => ms == null ? '—' : ms < 3600000 ? Math.max(1, Math.round(ms / 60000)) + ' min' : ms < 172800000 ? Math.round(ms / 3600000) + ' h' : Math.round(ms / 86400000) + ' days';
       const bouncePct = pct(bounced, sent.length), complaintPct = pct(complained, sent.length);
@@ -3830,6 +3851,7 @@
         tile('Spam complaints', pctTxt(complaintPct), `${num(complained)} · keep under 0.1%`, sent.length >= 20 && complaintPct > 0.1),
         tile('Unsubscribed', pctTxt(pct(st.unsub, st.started)), `${num(st.unsub)} conversation${st.unsub === 1 ? '' : 's'}`),
         tile('Time to first reply', dur(median), 'median'),
+        ...(isOn('outreach.audienceSplit') && aud === 'people' ? [tile('One-to-one emails (Investor CRM / Network)', num(oneToOne.reduce((n, x) => n + (Number(x.sent) || 0), 0)), `${num(oneToOne.length)} send${oneToOne.length === 1 ? '' : 's'} with Send Email · no conversation in Outreach, not in the rates above`)] : []),
         ...(isOn('outreach.callResults') && noEmail.length ? [tile('Answers with no email', num(noEmail.length), `${num(noEmail.filter(a => POSITIVE.includes(a.category)).length)} positive · by phone, in person or by message, companies that never got an email`)] : []),
         tile('Unmatched mail', num(unmatchedPeriod), `≈ ${(unmatchedPeriod / periodDays).toLocaleString('en-GB', { maximumFractionDigits: 1 })} a day · mostly spam, each uses quota`, unmatched7 / 7 > 10),
         ...(opened || clicked ? [tile('Opens ≈ / clicks', `${pctTxt(pct(opened, delivered))} / ${pctTxt(pct(clicked, delivered))}`, 'approximate — Apple Mail inflates, Outlook hides')] : []),
@@ -3845,15 +3867,16 @@
     }
     function renderBreakdown() {
       if (!metricsData) return;
-      const { threads } = metricsScope();
-      const by = $('mGroup').value;
-      $('mGroupHead').textContent = { owner: 'Person', sender: 'Sender address', template: 'Template · variant', campaign: 'Campaign', campaignPath: 'Campaign · path', week: 'Week starting' }[by];
+      const by = $('mGroup').value === 'audience' && !isOn('outreach.audienceSplit') ? 'owner' : $('mGroup').value;
+      const { threads } = metricsScope({ allAudiences: by === 'audience' }); // 30 Nov: Audience puts companies and people side by side
+      $('mGroupHead').textContent = { owner: 'Person', sender: 'Sender address', template: 'Template · variant', campaign: 'Campaign', campaignPath: 'Campaign · path', week: 'Week starting', audience: 'Audience' }[by];
       const tplName = (id) => (templatesAll.find(t => t.id === id)?.name) || (id ? 'Deleted template' : 'Written from scratch');
       const keyOf = (t) => by === 'owner' ? (OWNER_LABEL[t.owner] || 'Unassigned')
         : by === 'sender' ? (t.senderId || '—')
         : by === 'template' ? (t.templateId ? `${tplName(t.templateId)} · ${t.variantKey || 'A'}` : tplName(null))
         : by === 'campaign' ? (t.campaignId ? (campaigns.find(c => c.id === t.campaignId)?.name || 'Deleted campaign') : 'Not from a campaign')
         : by === 'campaignPath' ? (t.campaignId ? `${campaigns.find(c => c.id === t.campaignId)?.name || 'Deleted campaign'}${t.pathName ? ' · ' + t.pathName : ''}` : 'Not from a campaign') // R4 (27 Oct): the path stored on the conversation
+        : by === 'audience' ? (audienceOf(t) === 'companies' ? 'Companies' : 'People') // 30 Nov (outreach.audienceSplit)
         : isoWeekStart(tsMs(t.firstTouchAt)).toISOString().slice(0, 10);
       const groups = {};
       threads.forEach(t => { (groups[keyOf(t)] ||= []).push(t); });
@@ -3870,17 +3893,31 @@
     // Stacked bars, one per UTC day (Resend's quota day). Marks follow the
     // dataviz spec: thin bars, 2px surface gap between stacked segments, 4px
     // rounded top, recessive grid, hover tooltip, and a table view.
+    const CHART_HINT = "Everything the Resend account handled each UTC day, against the free plan's 100. \"Other\" is warm-up and investor emails, known only on days the portal sent something.";
     function renderDailyChart() {
       const days = [];
       for (let i = 29; i >= 0; i--) { const d = new Date(); d.setUTCDate(d.getUTCDate() - i); days.push(d.toISOString().slice(0, 10)); }
+      // 30 Nov (outreach.audienceSplit): each day split by audience — All: companies, people, test, all emails (days before the counters) and other;
+      // Companies / People: only that part. Off: by kind, as before.
+      const split = isOn('outreach.audienceSplit'), aud = split ? metricsAudience() : 'all';
       const rows = days.map(day => {
         const d = metricsData.daily[day] || {}, u = metricsData.usage[day];
         const out = d.outreachSent || 0, rep = d.repliesSent || 0, rin = d.received || 0;
         const other = u?.resendDailyUsed != null ? Math.max(0, u.resendDailyUsed - (u.portalTotalAtReading || 0)) : 0;
-        return { day, out, rep, rin, other, total: out + rep + rin + other, known: u?.resendDailyUsed != null };
+        const a = dailySplit(d);
+        const r = { day, out, rep, rin, other, known: u?.resendDailyUsed != null, co: a.companies, pp: a.people, tst: a.test, all: a.unsplit };
+        r.total = !split ? out + rep + rin + other : aud === 'companies' ? a.companies : aud === 'people' ? a.people : a.companies + a.people + a.test + a.unsplit + other;
+        return r;
       });
-      const series = [['out', 'Outreach', 'var(--s-out)'], ['rep', 'Replies', 'var(--s-rep)'], ['in', 'Received', 'var(--s-in)'], ['other', 'Other', 'var(--s-oth)']];
+      const series = !split ? [['out', 'Outreach', 'var(--s-out)'], ['rep', 'Replies', 'var(--s-rep)'], ['in', 'Received', 'var(--s-in)'], ['other', 'Other', 'var(--s-oth)']]
+        : aud === 'companies' ? [['co', 'Companies', 'var(--s-co)']]
+        : aud === 'people' ? [['pp', 'People', 'var(--s-pp)']]
+        : [['co', 'Companies', 'var(--s-co)'], ['pp', 'People', 'var(--s-pp)'], ['tst', 'Test', 'var(--s-tst)'], ['all', 'All emails (before the split)', 'var(--s-all)'], ['other', 'Other', 'var(--s-oth)']];
       const val = (r, k) => (k === 'in' ? r.rin : r[k]);
+      $('mChartLegend').innerHTML = series.map(([, l, c]) => `<span><i style="background:${c}"></i>${esc(l)}</span>`).join('');
+      $('mChartHint').textContent = !split ? CHART_HINT
+        : aud === 'all' ? 'Everything the Resend account handled each UTC day, against the free plan\'s 100, by audience: companies, people and test. Days before the split was recorded are one colour, all emails. "Other" is warm-up and investor emails, known only on days the portal sent something.'
+        : `Portal emails to ${aud} each UTC day (sent, replies and received). Days before the split was recorded show nothing here: see All.`;
       const target = settings?.dailyTarget || 100;
       const max = Math.max(target, ...rows.map(r => r.total));
       // Round tick step (10, 20, 25, 50, 100…) so the axis reads 0/25/50/75/100/125, not quarters of the max.
@@ -3925,13 +3962,18 @@
           const r = rows[Number(hit.dataset.i)];
           tip.innerHTML = `<b>${esc(dayFmt.format(new Date(r.day + 'T12:00:00Z')))}</b> — ${num(r.total)} emails<br>` +
             series.map(([k, l, c]) => `<i style="background:${c}"></i>${l} <b>${num(val(r, k))}</b>`).join('<br>') +
-            (r.known ? '' : '<br><span style="opacity:.75">No portal send this day — warm-up not counted</span>');
+            (r.known || (split && aud !== 'all') ? '' : '<br><span style="opacity:.75">No portal send this day — warm-up not counted</span>');
           tip.hidden = false;
           const bx = Number(hit.getAttribute('x')) + step / 2;
           tip.style.left = Math.min(Math.max(0, bx - 80), W - 180) + 'px'; tip.style.top = '4px';
         });
         hit.addEventListener('mouseleave', () => { tip.hidden = true; });
       });
+      if (split) {
+        $('mChartTableWrap').innerHTML = `<table><thead><tr><th>Day (UTC)</th>${series.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>` +
+          [...rows].reverse().map(r => `<tr><td>${esc(r.day)}</td>${series.map(([k]) => `<td class="num">${k === 'other' && !r.known ? '—' : num(val(r, k))}</td>`).join('')}<td class="num">${num(r.total)}</td></tr>`).join('') + '</tbody></table>';
+        return;
+      }
       $('mChartTableWrap').innerHTML = `<table><thead><tr><th>Day (UTC)</th><th class="num">Outreach</th><th class="num">Replies</th><th class="num">Received</th><th class="num">Other</th><th class="num">Total</th></tr></thead><tbody>` +
         [...rows].reverse().map(r => `<tr><td>${esc(r.day)}</td><td class="num">${num(r.out)}</td><td class="num">${num(r.rep)}</td><td class="num">${num(r.rin)}</td><td class="num">${r.known ? num(r.other) : '—'}</td><td class="num">${num(r.total)}</td></tr>`).join('') + '</tbody></table>';
     }

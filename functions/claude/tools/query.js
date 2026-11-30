@@ -7,6 +7,8 @@ const C = require("./common");
 const R = require("../redact");
 const IX = require("../index_companies");
 const G = require("../gate");
+const Audience = require("../../outreach/audience"); // 30 Nov (outreach.audienceSplit): a derived "audience" field
+const AUDIENCE_COLLS = ["outreachThreads", "outreachMessages", "outreachEnrolments"];
 
 const OPS = ["==", "!=", "<", "<=", ">", ">=", "in", "array-contains", "contains"];
 const fold = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -28,7 +30,7 @@ function test(doc, [field, op, value]) {
 
 const query = {
   name: "query", perm: (who) => G.isPartnerOrAdmin(who),
-  description: "Flexible read for Partner and Admin over Search, Outreach, Network and Investors: pick a collection (companies, people, personLinks, activities, campaigns, enrolments, threads, messages, tasks, networkContacts, networkFirms, networkActivities, investors, investorActivities), up to 5 filters [field, op, value] (==, !=, <, <=, >, >=, in, array-contains, contains), a sort, chosen fields, a page, or counts/sums/averages grouped by up to two fields. Companies use the company index fields (as find_companies); other collections are read up to 5,000 documents per call (the first filter on an == field narrows the read).",
+  description: "Flexible read for Partner and Admin over Search, Outreach, Network and Investors: pick a collection (companies, people, personLinks, activities, campaigns, enrolments, threads, messages, tasks, networkContacts, networkFirms, networkActivities, investors, investorActivities), up to 5 filters [field, op, value] (==, !=, <, <=, >, >=, in, array-contains, contains), a sort, chosen fields, a page, or counts/sums/averages grouped by up to two fields. Companies use the company index fields (as find_companies); other collections are read up to 5,000 documents per call (the first filter on an == field narrows the read). threads, messages and enrolments have an audience field (companies = with a Search CRM company, people = without) to filter or group by; filter isTest == false to leave tests out.",
   schema: {
     collection: z.string(), where: z.array(z.tuple([z.string(), z.enum(OPS), z.any()])).max(5).optional(),
     orderBy: z.object({ field: z.string(), dir: z.enum(["asc", "desc"]).optional() }).optional(), select: z.array(z.string()).optional(),
@@ -51,6 +53,7 @@ const query = {
       const eq = where.find(([f, op, v]) => op === "==" && R.FIELDS[coll].includes(f) && !f.includes(".") && (typeof v === "string" || typeof v === "number" || typeof v === "boolean"));
       if (eq) q = q.where(eq[0], "==", eq[2]);
       docs = (await ctx.query(q.limit(5000))).map((d) => R.pick(coll, d.id, d));
+      if (AUDIENCE_COLLS.includes(coll) && await Audience.onForPerson(ctx.who)) { allowed.push("audience"); docs.forEach((d) => { d.audience = Audience.audienceOf(d); }); }
     }
     const bad = [...where.map((w) => w[0].split(".")[0]), ...(a.select || []), ...(a.groupBy || []), a.orderBy?.field, ...(a.aggregate || []).map((m) => m.field)].filter((f) => f && !allowed.includes(f) && !(coll === "searchCompanies" && IX.GROUPABLE.includes(f)));
     if (bad.length) return { error: `These fields can't be used here: ${[...new Set(bad)].join(", ")}. Available: ${allowed.join(", ")}.` };

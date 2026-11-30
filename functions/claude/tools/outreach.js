@@ -4,6 +4,8 @@ const { z } = require("zod");
 const C = require("./common");
 const R = require("../redact");
 const U = require("../util");
+const Audience = require("../../outreach/audience"); // metrics by audience (30 Nov, switch outreach.audienceSplit)
+const campaignAudience = (c) => (c.audienceType === "people" ? "people" : "companies");
 
 const NOT_SENT = ["draft", "approved", "approving", "cancelled", "returned", "draftSent", "queued", "failed"];
 const POSITIVE = ["interested", "callback_later", "referred"];
@@ -12,20 +14,27 @@ const okId = (s) => /^(?!__)[A-Za-z0-9_-]{1,200}$/.test(String(s || "")); // __x
 
 const listCampaigns = {
   name: "list_campaigns", perm: "out.view",
-  description: "Outreach campaigns: name, status, audience, steps (channel, wait, template), paths and totals. Test campaigns are marked.",
-  schema: { status: z.array(z.string()).optional().describe("draft, active, paused, completed…"), text: z.string().optional(), includeSteps: z.boolean().optional() },
+  description: "Outreach campaigns: name, status, audience, steps (channel, wait, template), paths and totals. Test campaigns are marked. audience = companies or people (campaigns to people: investors, Network, lists); test campaigns are left out unless includeTest; totalsByAudience gives campaigns and emails sent per audience.",
+  schema: { status: z.array(z.string()).optional().describe("draft, active, paused, completed…"), text: z.string().optional(), includeSteps: z.boolean().optional(), audience: z.enum(["companies", "people"]).optional().describe("Only campaigns to companies, or to people"), includeTest: z.boolean().optional().describe("Also test campaigns (left out by default)") },
   async run(ctx, a) {
     const list = await ctx.query(C.db().collection("outreachCampaigns").limit(500));
     const t = String(a.text || "").toLowerCase();
-    const rows = list.filter((c) => (!a.status?.length || a.status.includes(c.status)) && (!t || String(c.name || "").toLowerCase().includes(t)))
+    const split = await Audience.onForPerson(ctx.who); // Off: as before (every campaign, no audience filter)
+    const aud = split ? Audience.normAudience(a.audience) : null;
+    const chosen = list.filter((c) => (!a.status?.length || a.status.includes(c.status)) && (!t || String(c.name || "").toLowerCase().includes(t))
+      && (!split || a.includeTest || !c.isTest) && (!aud || campaignAudience(c) === aud));
+    const totalsByAudience = split ? { companies: { campaigns: 0, sent: 0 }, people: { campaigns: 0, sent: 0 } } : null;
+    if (split) for (const c of chosen) { const x = totalsByAudience[campaignAudience(c)]; x.campaigns++; x.sent += Number(c.stats?.sent) || 0; }
+    const rows = chosen
       .map((c) => {
         const o = R.pick("outreachCampaigns", c.id, c, a.includeSteps === false ? ["name", "description", "status", "priority", "assignee", "audienceType", "stats", "isTest", "createdAt"] : null);
         if (Array.isArray(o.steps)) o.steps = o.steps.map((s) => ({ id: s.id, order: s.order, pathId: s.pathId || null, channel: s.channel, name: s.name, wait: s.wait, approval: s.approval, templateId: s.templateId || null, instructions: s.instructions || null }));
         if (Array.isArray(o.paths)) o.paths = o.paths.map((p) => ({ id: p.id, name: p.name, filters: p.filters || p.filter || p.spec || null }));
+        if (split) o.audience = campaignAudience(c);
         return o;
       });
     rows.sort((x, y) => String(y.createdAt || "").localeCompare(String(x.createdAt || "")));
-    return C.fit({ total: rows.length, rows });
+    return C.fit(split ? { total: rows.length, totalsByAudience, testCampaignsLeftOut: !a.includeTest, rows } : { total: rows.length, rows });
   },
 };
 
@@ -38,13 +47,16 @@ const campaignResults = {
     const camp = await ctx.doc(`outreachCampaigns/${a.campaignId}`);
     if (!camp) return { error: "No campaign with that id." };
     const by = a.by || "step";
-    const [ens, msgs, threads, tasks, acts] = await Promise.all([
+    const split = await Audience.onForPerson(ctx.who); // 30 Nov: test enrolments and tasks left out too
+    const [ensAll, msgs, threads, tasksAll, acts] = await Promise.all([
       ctx.query(C.db().collection("outreachEnrolments").where("campaignId", "==", a.campaignId).limit(5000)),
       ctx.query(C.db().collection("outreachMessages").where("campaignId", "==", a.campaignId).limit(10000)),
       ctx.query(C.db().collection("outreachThreads").where("campaignId", "==", a.campaignId).limit(5000)),
       ctx.query(C.db().collection("outreachTasks").where("campaignId", "==", a.campaignId).limit(5000)),
       ctx.query(C.db().collection("searchActivities").where("campaignId", "==", a.campaignId).limit(5000)),
     ]);
+    const ens = split ? ensAll.filter((e) => !e.isTest) : ensAll, tasks = split ? tasksAll.filter((t) => !t.isTest) : tasksAll;
+    const sentByAudience = { companies: 0, people: 0 };
     const steps = new Map((camp.steps || []).map((s) => [s.id, s]));
     const enById = new Map(ens.map((e) => [e.id, e]));
     const enOf = (o) => enById.get(o.enrolmentId) || enById.get(`${a.campaignId}_${o.companyId}`);
@@ -59,7 +71,7 @@ const campaignResults = {
     for (const m of msgs) {
       if (m.isTest || m.direction !== "out" || NOT_SENT.includes(m.status)) continue;
       const r = g(keyOf(m));
-      r.sent++;
+      r.sent++; sentByAudience[Audience.audienceOf(m)]++;
       if (m.firstOpenedAt || (m.events || []).some((e) => e.type === "opened")) r.opened++;
       if (m.status === "bounced" || (m.events || []).some((e) => e.type === "bounced")) r.bounced++;
       (outByThread[m.threadId] = outByThread[m.threadId] || []).push(m);
@@ -90,7 +102,7 @@ const campaignResults = {
     ens.forEach((e) => { status[e.status || "unknown"] = (status[e.status || "unknown"] || 0) + 1; });
     const cat = {};
     threads.filter((t) => !t.isTest && t.responseCategory).forEach((t) => { cat[t.responseCategory] = (cat[t.responseCategory] || 0) + 1; });
-    return C.fit({ campaign: { id: a.campaignId, name: camp.name, status: camp.status, isTest: !!camp.isTest }, enrolled: ens.length, enrolmentsByStatus: status, repliesByCategory: cat, positiveMeans: POSITIVE, rows });
+    return C.fit({ campaign: { id: a.campaignId, name: camp.name, status: camp.status, isTest: !!camp.isTest, ...(split ? { audienceType: camp.audienceType || "companies" } : {}) }, ...(split ? { sentByAudience, testLeftOut: true } : {}), enrolled: ens.length, enrolmentsByStatus: status, repliesByCategory: cat, positiveMeans: POSITIVE, rows });
   },
 };
 

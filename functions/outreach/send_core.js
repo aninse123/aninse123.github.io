@@ -20,6 +20,7 @@ const { normEmail, domainOf, isFreeMail, isValidEmail, isTestRecipient, checkMx,
 const { buildContext, renderTemplate, buildPlainEmail, buildQuote, replySubject, wantsFooter, footerSource } = require("./render");
 const { sendEmail, ResendError } = require("./resend");
 const store = require("./store");
+const Audience = require("./audience"); // metrics by audience (30 Nov)
 const { companyRecipients } = require("./recipients");
 const Files = require("./files"); // 3 Nov: attachments (switch outreach.attachments)
 
@@ -421,7 +422,8 @@ async function deliverEmail(p, { campaign = null } = {}) {
   });
   await store.touchCompany(companyId, { direction: "out", isTest, channel: "email", by: p.callerEmail });
   if (p.person) await store.logPersonSend({ refs: p.person.refs, email: p.person.email, subject: p.subject, content: p.bodyText, messageId, threadId: threadRef.id, campaignId: campaign?.campaignId || null, createdBy: p.callerEmail, isTest });
-  await store.bumpDaily(p.countsAsOutreach ? "outreachSent" : "repliesSent", { senderId, owner, extra: campaign ? ["campaignSent"] : [] });
+  const audience = (await Audience.jobOn()) ? Audience.dailyBucket({ companyId, isTest }) : null; // 30 Nov (outreach.audienceSplit)
+  await store.bumpDaily(p.countsAsOutreach ? "outreachSent" : "repliesSent", { senderId, owner, extra: campaign ? ["campaignSent"] : [], audience });
   await store.recordQuota(result.quota, "send");
   // Usage: campaign / recurring emails go out automatically; manual ones are counted for whoever sent them.
   await Usage.countEmail({ kind: campaign?.kind || source, isTest, senderId, by: campaign ? null : p.callerEmail });

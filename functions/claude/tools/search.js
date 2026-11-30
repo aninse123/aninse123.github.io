@@ -234,10 +234,12 @@ const listActivities = {
 };
 
 const MEETING_TYPES = ["meeting_scheduled", "meeting_done", "in_person"];
+const NOT_SENT = ["draft", "approved", "approving", "cancelled", "returned", "draftSent", "queued", "failed"];
+const Audience = require("../../outreach/audience"); // metrics by audience (30 Nov, switch outreach.audienceSplit)
 const pipelineStats = {
   name: "pipeline_stats", perm: "search.stats",
-  description: "The deal funnel: companies by stage (and by tier, district, owner or sector), and in a date range the activities by type and month (calls, meetings, visits, NDAs), replies and campaign emails sent. For investor updates and reviews.",
-  schema: { from: z.string().optional().describe("ISO date, default 30 days ago"), to: z.string().optional(), groupBy: z.enum(["stage", "tier", "district", "owner", "sector"]).optional() },
+  description: "The deal funnel: companies by stage (and by tier, district, owner or sector), and in a date range the activities by type and month (calls, meetings, visits, NDAs), replies and campaign emails sent. Campaign emails and replies are split by audience: companies (with a Search CRM company) and people (investors, Network, lists); test emails are left out; audience narrows the replies to one of them. For investor updates and reviews.",
+  schema: { from: z.string().optional().describe("ISO date, default 30 days ago"), to: z.string().optional(), groupBy: z.enum(["stage", "tier", "district", "owner", "sector"]).optional(), audience: z.enum(["companies", "people"]).optional().describe("Replies of companies only, or of people only (default both, split)") },
   async run(ctx, a) {
     const ix = await indexRows(ctx);
     const to = C.toMs(a.to) || Date.now(), from = C.toMs(a.from) || to - 30 * 86400000;
@@ -251,14 +253,30 @@ const pipelineStats = {
       byMonth[m] = byMonth[m] || {}; byMonth[m][x.type] = (byMonth[m][x.type] || 0) + 1;
     }
     const threads = await ctx.query(C.db().collection("outreachThreads").where("repliedAt", ">=", new Date(from)).limit(2000));
-    const replies = threads.filter((t) => !t.isTest && (U.ms(t.repliedAt) || 0) < to);
+    const split = await Audience.onForPerson(ctx.who); // 30 Nov (outreach.audienceSplit)
+    const aud = split ? Audience.normAudience(a.audience) : null;
+    const repliedAll = threads.filter((t) => !t.isTest && (U.ms(t.repliedAt) || 0) < to);
+    const replies = aud ? repliedAll.filter((t) => Audience.audienceOf(t) === aud) : repliedAll;
     const byCategory = {};
     replies.forEach((t) => { const k = t.responseCategory || "unclassified"; byCategory[k] = (byCategory[k] || 0) + 1; });
+    let audienceSplit;
+    if (split) {
+      // Campaign emails sent in the period (not test, not drafts or failures, not Gmail), split companies / people.
+      const msgs = await ctx.query(C.db().collection("outreachMessages").where("createdAt", ">=", new Date(from)).where("createdAt", "<", new Date(to)).limit(10000));
+      const sent = msgs.filter((m) => m.direction === "out" && m.campaignId && !m.isTest && m.via !== "gmail" && !NOT_SENT.includes(m.status));
+      const n = (list, k) => list.filter((x) => Audience.audienceOf(x) === k).length;
+      audienceSplit = {
+        campaignEmailsSent: { companies: n(sent, "companies"), people: n(sent, "people") },
+        conversationsReplied: { companies: n(repliedAll, "companies"), people: n(repliedAll, "people") },
+        rule: "people = no Search CRM company (lists, people campaigns, investor updates, one-to-one); test emails left out",
+        ...(msgs.length >= 10000 ? { note: "More than 10,000 emails in the period; the campaign email counts cover the first 10,000." } : {}),
+      };
+    }
     return C.fit({
       period: { from: new Date(from).toISOString().slice(0, 10), to: new Date(to).toISOString().slice(0, 10) },
       companiesByStage: byStage, activitiesByType: byType, activitiesByMonth: byMonth,
       meetings: MEETING_TYPES.reduce((s, t) => s + (byType[t] || 0), 0),
-      conversationsReplied: replies.length, repliesByCategory: byCategory,
+      conversationsReplied: replies.length, repliesByCategory: byCategory, ...(aud ? { audience: aud } : {}), ...(audienceSplit ? { audienceSplit } : {}),
       note: acts.length >= 5000 ? "More than 5,000 activities in the period; activity counts cover the latest 5,000." : undefined,
       indexBuiltAt: new Date(ix.builtAt).toISOString(),
     }, "none");

@@ -50,10 +50,13 @@ function senderKey(senderId) {
 // in Resend's daily figure is "other" (warm-up, investor emails). `extra`
 // names further counters for the same email (e.g. "campaignSent", which the
 // scheduler compares with the automations limit).
-async function bumpDaily(field, { senderId, owner, extra = [] } = {}) {
+// `audience` (30 Nov, switch outreach.audienceSplit): "companies" | "people" | "test" — the same
+// email is also counted in byAudience (the total is unchanged); none = as before.
+async function bumpDaily(field, { senderId, owner, extra = [], audience = null } = {}) {
   const inc = FieldValue.increment(1);
   const upd = { [field]: inc, total: inc, updatedAt: FieldValue.serverTimestamp() };
   for (const f of extra) upd[f] = inc;
+  if (audience) upd.byAudience = { [audience]: inc };
   if (senderId) upd.bySender = { [senderKey(senderId)]: inc };
   if (owner) upd.byOwner = { [owner]: inc };
   await db().doc(`outreachDaily/${utcDayKey()}`).set(upd, { merge: true });

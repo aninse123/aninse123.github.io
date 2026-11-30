@@ -26,6 +26,7 @@ const resend = require("./resend");
 const { RESEND_READ_KEY, relationshipSenders, orgName } = require("./config");
 const Related = require("./related");
 const Feat = require("../features"); // feature switches (Team & access → Features)
+const Audience = require("./audience"); // metrics by audience (30 Nov)
 
 const DAY = 86400000;
 const NOT_SENT = ["draft", "approved", "approving", "cancelled", "returned", "draftSent", "queued", "failed"];
@@ -56,9 +57,21 @@ function replyChannelOf(list) {
 
 // answers (13 Nov, outreach.callResults): enrolments whose company answered by phone / in person / by message with a result (enrolment.answer)
 // in the week — they count as replies even when the company never had an email conversation (a call as the first step of a path).
-function buildWeeklyReport({ from, to, messages = [], threads = [], suppressions = [], activities = [], tasks = [], enrolments = [], liveEnrolments = [], companies = new Map(), drafts = [], campaigns = new Map(), onlyTest = false, sameEmail = null, companyCounts = false, answers = [] }) {
+// audienceSplit (30 Nov, switch outreach.audienceSplit, André's M3): the main figures count companies only (emails,
+// conversations and enrolments with a Search CRM company); emails to people (lists, people campaigns, investor
+// updates) go to week.people = { sent, replies }, shown apart. Meetings, tasks and part 2 stay as they are.
+function buildWeeklyReport({ from, to, messages = [], threads = [], suppressions = [], activities = [], tasks = [], enrolments = [], liveEnrolments = [], companies = new Map(), drafts = [], campaigns = new Map(), onlyTest = false, sameEmail = null, companyCounts = false, answers = [], audienceSplit = false }) {
   const inWeek = (t) => { const x = ms(t); return x >= from && x < to; };
   const keep = (x) => (onlyTest ? !!x.isTest : !x.isTest);
+  let people = null;
+  if (audienceSplit) {
+    const isCo = (x) => Audience.audienceOf(x) === "companies";
+    const pSent = messages.filter((m) => !isCo(m) && m.direction === "out" && keep(m) && inWeek(m.createdAt) && !NOT_SENT.includes(m.status) && m.via !== "gmail").length;
+    const pReplies = new Set(threads.filter((t) => !isCo(t) && keep(t) && inWeek(t.repliedAt)).map((t) => t.id)).size;
+    people = { sent: pSent, replies: pReplies };
+    messages = messages.filter(isCo); threads = threads.filter(isCo); enrolments = enrolments.filter(isCo);
+    suppressions = suppressions.filter(isCo);
+  }
   const sent = messages.filter((m) => m.direction === "out" && keep(m) && inWeek(m.createdAt) && !NOT_SENT.includes(m.status) && m.via !== "gmail");
   const week = { sent: sent.length, byCampaign: {}, byCampaignPath: {}, bySender: {}, delivered: 0, bounced: 0, replies: 0, repliesNoEmail: 0, repliesByChannel: {}, byCategory: {}, unsubscribes: 0, meetings: 0, meetingsHeld: 0, tasksDone: 0, tasksByChannel: {}, started: 0, held: 0 };
   for (const m of sent) {
@@ -134,6 +147,7 @@ function buildWeeklyReport({ from, to, messages = [], threads = [], suppressions
   const openFlags = drafts.filter((d) => keep(d) && d.status === "draft" && (d.ownerPanel?.flags || []).length)
     .map((d) => ({ company: d.companyName || "", flags: d.ownerPanel.flags.map((f) => f.text).slice(0, 3) }));
   const heldNow = live.filter((e) => e.holdKind === "same_inbox").map((e) => ({ company: e.companyName || "", until: e.holdReason?.until ? new Date(ms(e.holdReason.until)).toISOString().slice(0, 10) : null, email: e.holdReason?.email || null }));
+  if (people) week.people = people;
   return { week, owners: { multiCampaign, sameOwner, emailLinks, manualLinks, openFlags, heldNow }, ...(sameEmail ? { sameEmail } : {}) };
 }
 
@@ -173,12 +187,15 @@ function reportText(r, { weekKey, toKey }) {
   const campaignList = Object.entries(w.byCampaign).sort((a, b) => b[1] - a[1]).map(([k, n]) => `  · ${k}: ${n}${byPath(k)}`).join("\n") || "  · —";
   const lines = [
     `Relatório semanal de outreach — semana de ${weekKey} a ${toKey}`, "",
-    "1. A semana", "",
+    w.people ? "1. A semana — empresas" : "1. A semana", "",
     `Emails enviados: ${w.sent} (entregues ${w.delivered}, devolvidos ${w.bounced})`, "Por campanha:", campaignList, "Por endereço:", list(w.bySender), "",
     `Respostas: ${w.replies}`, ...(w.repliesNoEmail ? [`  (das quais ${w.repliesNoEmail} sem conversa por email: chamada, visita ou mensagem registada com resultado)`] : []), ...(Object.keys(w.repliesByChannel || {}).length ? [`Por canal (a primeira resposta de cada empresa):`, list(w.repliesByChannel)] : []), list(w.byCategory), "",
     `Pedidos de remoção: ${w.unsubscribes}`, `Reuniões marcadas: ${w.meetings}`, `Reuniões realizadas: ${w.meetingsHeld || 0}`,
     `Tarefas feitas: ${w.tasksDone}`, list(w.tasksByChannel), "",
     `Empresas que começaram uma campanha: ${w.started}`, `Empresas em espera (mesmo endereço): ${w.held}`, "",
+    // 30 Nov (outreach.audienceSplit): people apart, after the companies, only when there was something.
+    ...(w.people && (w.people.sent || w.people.replies) ? ["Investors & Network (emails a pessoas, fora dos números acima)", "",
+      `Emails enviados: ${w.people.sent}`, `Respostas: ${w.people.replies}`, ""] : []),
     "2. Por dono", "",
     `Donos / grupos em duas ou mais campanhas: ${o.multiCampaign.length}`, ...o.multiCampaign.map((x) => `  · ${x.owner}: ${x.companies.join(", ")} — ${x.campaigns.join(", ")}`), "",
     `Empresas do mesmo dono em campanhas a decorrer: ${o.sameOwner.length}`, ...o.sameOwner.map((x) => `  · ${x.owner}: ${x.companies.join(", ")}`), "",
@@ -216,6 +233,7 @@ async function maybeRunWeekly(now, settings, { onlyTest = false, force = false }
   await ref.set({ status: "building", weekFrom: fromKey, weekTo: thisMonday, createdAt: FieldValue.serverTimestamp() }, { merge: true });
   const companyCounts = (await Feat.jobState("outreach.companyCounts")) !== "off"; // 3 Nov
   const callResults = (await Feat.jobState("outreach.callResults")) !== "off"; // 13 Nov
+  const audienceSplit = await Audience.jobOn(); // 30 Nov
   const [messages, threads, suppressions, activities, tasks, enrolments, liveSnap, draftSnap, campSnap, answers] = await Promise.all([
     docsInRange("outreachMessages", "createdAt", from, to),
     docsInRange("outreachThreads", "repliedAt", from, to).then(async (a) => [...a, ...(await docsInRange("outreachThreads", "unsubscribedAt", from, to)), ...(companyCounts ? await docsInRange("outreachThreads", "otherReplyAt", from, to) : [])]),
@@ -239,7 +257,7 @@ async function maybeRunWeekly(now, settings, { onlyTest = false, force = false }
   let sameEmail = null;
   if ((await Feat.jobState("search.sameEmail")) !== "off") { try { sameEmail = await newSameEmailPairs(from, to); } catch (e) { logger.warn("weekly report: same email", { message: e.message }); } }
   const seen = new Set();
-  const r = buildWeeklyReport({ from, to, messages, threads: threads.filter((t) => (seen.has(t.id) ? false : seen.add(t.id))), suppressions, activities, tasks, enrolments, liveEnrolments, companies, drafts: draftSnap.docs.map((d) => d.data()), campaigns, companyCounts, onlyTest, sameEmail, answers });
+  const r = buildWeeklyReport({ from, to, messages, threads: threads.filter((t) => (seen.has(t.id) ? false : seen.add(t.id))), suppressions, activities, tasks, enrolments, liveEnrolments, companies, drafts: draftSnap.docs.map((d) => d.data()), campaigns, companyCounts, onlyTest, sameEmail, answers, audienceSplit });
   const text = reportText(r, { weekKey: fromKey, toKey: new Date(to - 12 * 3600000).toISOString().slice(0, 10) });
   let emailed = [];
   if (settings?.weeklyReportEmail !== false) {

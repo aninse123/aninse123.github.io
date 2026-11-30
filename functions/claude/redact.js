@@ -37,10 +37,12 @@ const FIELDS = {
   outreachCampaigns: ["name", "description", "status", "priority", "assignee", "signer", "audienceType", "steps", "paths", "stats", "isTest", "createdAt", "updatedAt", "startedAt"],
   outreachEnrolments: ["campaignId", "campaignName", "companyId", "companyName", "owner", "contactEmail", "status", "stopReason", "currentStep", "nextActionAt", "threadId", "plannedPathId", "enrolledAt",
     // Who the email goes to (15 Nov): recipient = { email, name, kind, personId, gender }; contactEmail is the company address at enrolment.
-    "recipient", "recipientList", "pathId", "pathName", "lastSentAt", "multiRecipient", "variants"],
+    "recipient", "recipientList", "pathId", "pathName", "lastSentAt", "multiRecipient", "variants",
+    // Metrics by audience (30 Nov): test enrolments can be left out, and when the company started.
+    "isTest", "startedAt"],
   outreachThreads: ["companyId", "companyName", "contactEmail", "contactName", "senderId", "owner", "subject", "status", "lastMessageAt", "lastInboundAt", "lastDirection", "firstTouchAt", "repliedAt", "campaignId", "enrolmentId", "pathId", "responseCategory", "isTest"],
   outreachMessages: ["threadId", "companyId", "direction", "via", "from", "to", "cc", "subject", "status", "campaignId", "stepId", "isAutoReply", "isTest", "createdAt"],
-  outreachTasks: ["campaignId", "enrolmentId", "companyId", "stepName", "channel", "instructions", "assignee", "dueAt", "status", "outcome", "notes", "completedAt", "completedBy", "personEmail"],
+  outreachTasks: ["campaignId", "enrolmentId", "companyId", "stepName", "channel", "instructions", "assignee", "dueAt", "status", "outcome", "notes", "completedAt", "completedBy", "personEmail", "isTest"],
   outreachFiles: ["name", "filename", "contentType", "size", "category", "note", "companyId", "source", "createdBy", "createdAt"],
   networkContacts: ["name", "email", "phone", "role", "firmId", "linkedin", "owner", "country", "howWeMet", "notes", "priority", "categories", "phases", "lastTouchAt"],
   networkFirms: ["name", "type", "website", "country", "owner", "notes", "categories", "priority", "lastTouchAt"],

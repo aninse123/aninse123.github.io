@@ -12,6 +12,7 @@ const { verifySvixSignature, tagValue, normEmail, stripQuoted, htmlToText } = re
 const { getEmail } = require("./resend");
 const { handleReceived } = require("./inbound");
 const store = require("./store");
+const Audience = require("./audience"); // metrics by audience (30 Nov)
 const { stopCompanyEnrolments, stopEnrolmentById } = require("./campaigns");
 const Tracks = require("./tracks"); // several recipients per company (30 Oct, switch outreach.multiRecipient)
 const Usage = require("../usage"); // Team & access → Usage (best-effort counters)
@@ -107,7 +108,8 @@ async function maybeRecordGmailReply(data) {
     });
     await store.touchCompany(thread.companyId, { direction: "out", isTest, channel: "email", by: fromEmail });
   }
-  await store.bumpDaily("repliesSent", { senderId: fromEmail, owner: senderSnap.data().owner || null });
+  const audience = (await Audience.jobOn()) ? Audience.dailyBucket({ companyId: thread?.companyId, isTest }) : null; // 30 Nov (outreach.audienceSplit)
+  await store.bumpDaily("repliesSent", { senderId: fromEmail, owner: senderSnap.data().owner || null, audience });
   return true;
 }
 

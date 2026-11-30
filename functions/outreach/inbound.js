@@ -14,6 +14,7 @@ const {
 } = require("./util");
 const { getReceivedEmail, listReceivedAttachments } = require("./resend");
 const store = require("./store");
+const Audience = require("./audience"); // metrics by audience (30 Nov)
 const { stopCompanyEnrolments, stopEnrolmentById, closeAwaitingReminders } = require("./campaigns");
 const Tracks = require("./tracks"); // several recipients per company (30 Oct, switch outreach.multiRecipient)
 const Usage = require("../usage"); // Team & access → Usage (best-effort counters)
@@ -242,7 +243,8 @@ async function handleReceived(data) {
     await store.touchCompany(thread.companyId, { direction: "in", isAutoReply: autoReply, isTest: thread.isTest, channel: "email" });
   }
   // Received mail costs quota but must not eat into a sender's send cap, so no senderId here.
-  await store.bumpDaily("received", { owner: thread.owner });
+  const audience = (await Audience.jobOn()) ? Audience.dailyBucket(thread) : null; // 30 Nov (outreach.audienceSplit)
+  await store.bumpDaily("received", { owner: thread.owner, audience });
   await Usage.bump({ [`email.replies.${thread.isTest ? "test" : "real"}`]: 1 });
   // 30 Oct (switch contacts.trustLabels): a real reply confirms the address it came from.
   if (!autoReply && !thread.isTest && thread.companyId && from.email) {
