@@ -9,6 +9,8 @@
 //                (recipient = the company address, a contact or a linked person — Phase 3b;
 //                 in test mode `to` is the approved test address)
 //   reply      : { threadId, body, senderId?, replyTo?: [email], replyCc?: [email], confirmOverTarget?, requestId? }
+//   both (30 Nov): format?: "text"|"html" (switch outreach.formatChoice), noSignature?: true (switch outreach.signaturePick);
+//                 each honoured only with its switch On for the caller, and kept on a writer's draft
 //                (replyTo / replyCc, 12 Oct: Reply / Reply all / edited recipients; without them
 //                 the reply goes to the conversation's address)
 // `to` defaults to the company's companyEmail (Phase 1 recipient, Q10).
@@ -53,7 +55,17 @@ function draftRequest(input, isReply) {
     // 19 Oct (one inbox): "Stop the campaign for this company", ticked by default on a manual reply.
     stopCampaign: isReply && input.stopCampaign === true,
     attachments: Array.isArray(input.attachments) ? input.attachments.slice(0, 10).map(String) : null, // 3 Nov: ids of files in outreachFiles
+    format: ["text", "html"].includes(input.format) ? input.format : null, // 30 Nov: Plain text / Formatted, chosen in the box
+    noSignature: input.noSignature === true, // 30 Nov: "No signature" chosen in the box
   };
+}
+// 30 Nov: the per-email choices count only while their switches are On for whoever sends (or approves).
+async function choicesFor(request, req) {
+  const [fmt, sig] = await Promise.all([
+    req.format ? Feat.isOnFor(request, "outreach.formatChoice").catch(() => false) : false,
+    req.noSignature ? Feat.isOnFor(request, "outreach.signaturePick").catch(() => false) : false,
+  ]);
+  return { format: fmt ? req.format : null, noSignature: !!sig };
 }
 
 async function send(request, callerEmail) {
@@ -92,6 +104,7 @@ async function send(request, callerEmail) {
     replyTo: req.replyTo, replyCc: req.replyCc,
     confirmOverTarget: !!input.confirmOverTarget,
     attachments: req.attachments,
+    ...(await choicesFor(request, req)),
   });
 
   if (!canSend) {
@@ -152,6 +165,7 @@ async function approveDraft(request, callerEmail) {
       templateId: req.templateId, variantKey: req.variantKey, subject: req.subject, body: req.body, signatureName: req.signatureName || null,
       footer: req.footer ?? null, replyTo: req.replyTo || null, replyCc: req.replyCc || null, confirmOverTarget: true,
       attachments: req.attachments || null, // 3 Nov
+      ...(await choicesFor(request, req)), // 30 Nov: the writer's format / signature choice, if the switches are On
     });
     const res = await deliverEmail(p);
     await Invites.registerSent({ p, res, callerEmail });

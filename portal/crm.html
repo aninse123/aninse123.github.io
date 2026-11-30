@@ -573,6 +573,7 @@
     <div class="form-group"><label>Subject</label><input type="text" class="field" id="semSubject"></div>
     <div class="form-group"><label>Message</label><textarea class="field" id="semMessage" rows="8"></textarea></div>
     <label style="display:flex;gap:8px;align-items:center;font-size:0.82rem;margin:-6px 0 14px;cursor:pointer;"><input type="checkbox" id="semFooter"> <span>Add the email footer <span style="color:var(--text-light);">(entity line — Outreach → Settings → Email footer)</span></span></label>
+    <label data-feature="outreach.formatChoice" style="display:flex;gap:8px;align-items:center;font-size:0.82rem;margin:-6px 0 14px;"><span>Format</span> <select class="field" id="semFormat" style="width:auto;padding:4px 8px;"><option value="text">Plain text</option><option value="html">Formatted (HTML)</option></select> <span style="color:var(--text-light);">Plain text: no logo or banner; sign in the message</span></label>
     <div class="form-group">
       <label>Attach Document <span style="font-weight:400;text-transform:none;">(optional)</span></label>
       <select class="field" id="semDoc"><option value="">— None —</option></select>
@@ -825,7 +826,7 @@ import { guardPage, logExport, editedBadge } from './access.js';
 import { applyDirectory } from './team-dir.js';
 import { isOn } from './features.js';
 import { unlinkedForInvestor } from './budget-bank.js';
-import { sendPeopleEmail, sendNote, syncFooterTick } from './people-send.js';
+import { sendPeopleEmail, sendNote, syncFooterTick, syncFormatPick, formatField } from './people-send.js';
 import { initNav, setNavEmail, refreshReads, startSharedReadsWatch } from './nav.js';
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
 import {
@@ -1936,6 +1937,7 @@ function openSendEmail(idx){
   populateSemDoc();
   updateCcHint();
   syncFooterTick(document.getElementById('semFooter'));
+  syncFormatPick(document.getElementById('semFormat'));
   showEl('sendEmailModal', true);
 }
 
@@ -1951,6 +1953,7 @@ function openSendEmailAll(){
   populateSemDoc();
   updateCcHint();
   syncFooterTick(document.getElementById('semFooter'));
+  syncFormatPick(document.getElementById('semFormat'));
   showEl('sendEmailModal', true);
 }
 
@@ -1981,7 +1984,7 @@ async function sendInvestorEmail(){
   const btn = document.getElementById('semSendBtn'); btn.disabled = true; btn.innerHTML = '<span class="spin-sm"></span>Sending…';
   try {
     const result = await sendPeopleEmail({ context: 'crm',
-      recipients, subject, message: msg, from, kind: 'outreach', combined: isAll, footer: document.getElementById('semFooter').checked,
+      recipients, subject, message: msg, from, kind: 'outreach', combined: isAll, footer: document.getElementById('semFooter').checked, ...formatField(document.getElementById('semFormat')),
       ...(selectedDoc ? { docName: selectedDoc.name, docCategory: selectedDoc.category || '', docDescription: selectedDoc.description || '', docUrl: selectedDoc.downloadURL || '' } : {}),
     });
     if (!result.sent) throw new Error(sendNote(result) || 'Nothing was sent.');

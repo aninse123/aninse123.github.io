@@ -465,6 +465,7 @@
               <span class="hint">Plain text. Your signature is added automatically. Insert a field:</span>
               <div class="vars" id="varButtons"></div>
               <label class="checkline" style="margin-top:8px;"><input type="checkbox" id="cFooter"> <span>Add the email footer <span class="hint">(optional — Settings → Email footer)</span></span></label>
+              <label class="checkline" data-feature="outreach.formatChoice" style="margin-top:6px;"><span>Format</span> <select id="cFormat" style="width:auto;"><option value="text">Plain text</option><option value="html">Formatted (HTML)</option></select> <span class="hint">Formatted adds a simple HTML copy of the same text</span></label>
             </div>
 
             <div class="field" id="composeAttField" data-feature="outreach.attachments"><label>Attachments</label><div class="attbox" id="composeAtt"></div></div>
@@ -827,7 +828,31 @@
     import { auth, db, storage, addReads, updateDoc, setDoc, addDoc, deleteDoc, FIRESTORE_PROJECT_ID } from './firebase-config.js';
     import { guardPage } from './access.js';
     import { INSTANCE } from './instance-config.js';
-    import { isOn, stateOf, currentFlags } from './features.js';
+    import { isOn, stateOf, currentFlags, onFeaturesChange } from './features.js';
+    // 30 Nov (switch outreach.signaturePick): the signature choice is always shown, with No signature and the text that
+    // will be added; (switch outreach.formatChoice): Plain text / Formatted per email, default from Plain-text emails.
+    const NO_SIG = '__none__';
+    function sigOptionsHtml(s) {
+      const extra = (s?.signatures || []).filter(x => x && x.name);
+      return `<option value="">Signature: default</option>${extra.map(x => `<option value="${esc(x.name)}">Signature: ${esc(x.name)}</option>`).join('')}${isOn('outreach.signaturePick') ? `<option value="${NO_SIG}">No signature</option>` : ''}`;
+    }
+    // The text the server adds for this choice (templateSigns: a template that signs itself gets none by default).
+    function sigTextOf(s, val, templateSigns = false) {
+      if (val === NO_SIG) return '';
+      const named = (s?.signatures || []).find(x => x && x.name === val);
+      return named ? named.text : (templateSigns ? '' : (s?.signature || ''));
+    }
+    const formatDefault = () => (stateOf(currentFlags(), 'outreach.plainText', 'production') === 'on' ? 'text' : 'html');
+    // The request fields for the choices, only while their switches are on (Off: nothing extra is sent).
+    function choiceFields(fmtEl, sigEl) {
+      const out = {};
+      if (fmtEl && isOn('outreach.formatChoice')) out.format = fmtEl.value === 'text' ? 'text' : 'html';
+      if (sigEl?.value === NO_SIG && isOn('outreach.signaturePick')) out.noSignature = true;
+      else if (sigEl?.value && sigEl.value !== NO_SIG) out.signatureName = sigEl.value;
+      return out;
+    }
+    let composeFormatTouched = false;
+    const syncComposeFormat = () => { if (!composeFormatTouched && $('cFormat')) $('cFormat').value = formatDefault(); };
     import { installListBars } from './text-lists.js'; // 30 Nov (outreach.listButtons): • / 1. / a) lists in plain-text message boxes
     installListBars('#cBody, #replyText, .variant textarea[data-f="body"], textarea[id^="ibody-"], textarea[data-dbody]', () => isOn('outreach.listButtons'));
     import { ownerPanelHtml, wireOwnerPanel, readOwnerChoices, readOwnerMentions, readOwnerKnown, relatedLine, leadText, relatedActLine, relatedRisk } from './owner-panel.js'; // 22 Oct (outreach.ownerAware)
@@ -2568,11 +2593,17 @@
           <textarea id="replyText" placeholder="Write your reply…"></textarea>
           <span class="hint">Goes out as a reply in the same conversation (Re: subject, threading headers), with your signature and the previous message quoted below it. Fields like {{company.shortName}} work here too.</span>
           <label class="checkline" id="replyStopWrap" hidden style="margin-top:6px;"><input type="checkbox" id="replyStop" checked> <span>Stop the campaign for this company <span class="hint" id="replyStopHint"></span></span></label>
-          <label class="checkline" style="margin-top:6px;"><input type="checkbox" id="replyFooter"${(typeof t.footer === 'boolean' ? t.footer : footerDefault('company')) ? ' checked' : ''}> <span>Add the email footer <span class="hint">(${typeof t.footer === 'boolean' ? 'as in this conversation\'s first email' : 'Settings default'})</span></span></label></div>
+          <label class="checkline" style="margin-top:6px;"><input type="checkbox" id="replyFooter"${(typeof t.footer === 'boolean' ? t.footer : footerDefault('company')) ? ' checked' : ''}> <span>Add the email footer <span class="hint">(${typeof t.footer === 'boolean' ? 'as in this conversation\'s first email' : 'Settings default'})</span></span></label>
+          <label class="checkline" data-feature="outreach.formatChoice" style="margin-top:6px;"><span>Format</span> <select id="replyFormat" style="width:auto;"><option value="text">Plain text</option><option value="html">Formatted (HTML)</option></select></label>
+          <div data-feature="outreach.signaturePick" style="margin-top:6px;"><select id="replySig" aria-label="Signature" style="width:auto;">${sigOptionsHtml(senders.find(x => x.id === t.senderId))}</select>
+            <div class="hint" id="replySigText" style="white-space:pre-wrap;margin-top:4px;"></div></div></div>
         ${attachBoxHtml('replyAtt')}
         <div class="banner banner--bad" id="replyErr" hidden style="margin-bottom:10px;"></div>
         <button class="btn btn--primary" id="replyBtn" data-perm="out.write">${esc(SEND_LABEL(true))}</button>`;
       $('replyBtn').addEventListener('click', () => sendReply(t));
+      if ($('replyFormat')) $('replyFormat').value = formatDefault(); // 30 Nov
+      const showReplySig = () => { const txt = sigTextOf(senders.find(x => x.id === t.senderId), $('replySig')?.value || ''); if ($('replySigText')) $('replySigText').textContent = txt ? 'Added under your reply:\n' + txt : 'No signature is added: sign in the message.'; };
+      $('replySig')?.addEventListener('change', showReplySig); showReplySig();
       replyAtt.ids = []; renderAttachBox('replyAtt', replyAtt, { invite: true, inviteCtx: () => replyInviteCtx(t), onInvite: (id) => addTeamGuestsToCc(id) }); // 3 Nov
       $('replyFwdBtn')?.addEventListener('click', () => openForward(t));
       $('replyTaskBtn')?.addEventListener('click', () => openThreadTask(t));
@@ -2956,7 +2987,7 @@
       const btn = $('replyBtn'); btn.disabled = true; btn.innerHTML = '<span class="spinner-sm"></span>Sending…';
       try {
         const stopCampaign = !!($('replyStopWrap') && !$('replyStopWrap').hidden && $('replyStop')?.checked);
-        const res = await sendWithConfirm({ threadId: t.id, body, replyTo, replyCc: replyCcSend, requestId: requestId(), footer: !!$('replyFooter')?.checked, ...(stopCampaign ? { stopCampaign: true } : {}), ...(replyAtt.ids.length ? { attachments: replyAtt.ids } : {}) });
+        const res = await sendWithConfirm({ threadId: t.id, body, replyTo, replyCc: replyCcSend, requestId: requestId(), footer: !!$('replyFooter')?.checked, ...choiceFields($('replyFormat'), isOn('outreach.signaturePick') ? $('replySig') : null), ...(stopCampaign ? { stopCampaign: true } : {}), ...(replyAtt.ids.length ? { attachments: replyAtt.ids } : {}) });
         if (res && !res.draft) await bookInviteMeetings(replyAtt.ids, { companyId: t.companyId, threadId: t.id }); // 3 Nov: the invite went out: the meeting is booked
         if (res) { replyAtt.ids = []; renderAttachBox('replyAtt', replyAtt, { invite: true, inviteCtx: () => replyInviteCtx(t), onInvite: (id) => addTeamGuestsToCc(id) }); }
         if (res?.draft) { $('replyText').value = ''; toast('Reply saved — it waits in Tasks → To approve until André or António sends it.' + (stopCampaign ? ' The campaign stops when it\'s sent.' : '')); }
@@ -3232,9 +3263,11 @@
       ['cSubject', 'cBody', 'cTo'].forEach(id => $(id).addEventListener('input', renderPreview));
       $('cFrom').addEventListener('change', () => { renderSigOptions(); renderPreview(); });
       $('cSig').addEventListener('change', renderPreview);
+      $('cFormat')?.addEventListener('change', () => { composeFormatTouched = true; });
+      syncComposeFormat(); onFeaturesChange(() => { syncComposeFormat(); renderSigOptions(); renderPreview(); });
       $('cTpl').addEventListener('change', applyTemplate);
       $('sendBtn').addEventListener('click', sendNew);
-      $('clearBtn').addEventListener('click', () => { pickCompany(null); $('coSearch').value = ''; $('cSubject').value = ''; $('cBody').value = ''; $('composeErr').hidden = true; composeFooterTouched = false; $('cFooter').checked = footerDefault('company'); renderPreview(); });
+      $('clearBtn').addEventListener('click', () => { pickCompany(null); $('coSearch').value = ''; $('cSubject').value = ''; $('cBody').value = ''; $('composeErr').hidden = true; composeFooterTouched = false; $('cFooter').checked = footerDefault('company'); composeFormatTouched = false; syncComposeFormat(); renderPreview(); });
       $('cFooter').addEventListener('change', () => { composeFooterTouched = true; renderPreview(); });
       ['fDefCo', 'fDefOne'].forEach(id => $(id).addEventListener('change', () => { footerFormTouched = true; }));
       ['fEntity', 'fText'].forEach(id => $(id).addEventListener('input', renderFooterPreview));
@@ -3340,9 +3373,9 @@
       const s = senders.find(x => x.id === $('cFrom')?.value), sel = $('cSig'); if (!sel) return;
       const extra = (s?.signatures || []).filter(x => x && x.name);
       const cur = sel.value;
-      sel.innerHTML = `<option value="">Signature: default</option>${extra.map(x => `<option value="${esc(x.name)}">Signature: ${esc(x.name)}</option>`).join('')}`;
-      sel.value = extra.some(x => x.name === cur) ? cur : '';
-      sel.hidden = !extra.length;
+      sel.innerHTML = sigOptionsHtml(s);
+      sel.value = extra.some(x => x.name === cur) || (cur === NO_SIG && isOn('outreach.signaturePick')) ? cur : '';
+      sel.hidden = !extra.length && !isOn('outreach.signaturePick');
     }
 
     // Mirrors functions/outreach/render.js for the preview only — the server
@@ -3488,7 +3521,7 @@
         ...teamContext(window.teamDir || [], s.owner || null),
         sender: { firstName: String(s.displayName || '').split(' ')[0], fullName: s.displayName || '', name: s.displayName || '', email: s.id || '', phone: (window.teamDir || []).find(m => m.key === s.owner)?.contactPhone || '', bookingLink: (window.teamDir || []).find(m => m.key === s.owner)?.bookingLink || '',
           // A template that signs itself: no address signature unless one is picked (same as the server).
-          signature: ((s.signatures || []).find(x => x && x.name === $('cSig')?.value)?.text) ?? (templatesAll.find(t => t.id === ($('cTpl')?.value || '').split('::')[0])?.signs ? '' : (s.signature || '')) },
+          signature: sigTextOf(s, $('cSig')?.value || '', !!templatesAll.find(t => t.id === ($('cTpl')?.value || '').split('::')[0])?.signs) },
         unsubscribeUrl: 'https://douropartners.pt/u/…',
       };
     }
@@ -3548,7 +3581,7 @@
       const payload = {
         companyId: picked?.id || null, senderId: $('cFrom').value, to: $('cTo').value.trim(),
         subject: $('cSubject').value, body: $('cBody').value, requestId: requestId(),
-        ...($('cSig')?.value ? { signatureName: $('cSig').value } : {}),
+        ...choiceFields($('cFormat'), $('cSig')), // 30 Nov: format, signature (signatureName as before)
         footer: !!$('cFooter')?.checked,
         ...(composeAtt.ids.length ? { attachments: composeAtt.ids } : {}), // 3 Nov
       };

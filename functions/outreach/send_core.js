@@ -63,6 +63,9 @@ const isOurAddress = (e) => { const d = domainOf(e); return d === senderDomain()
 //   recipientGreeting        → true: {{recipient.greeting}} is filled (20 Nov, switch outreach.recipientGreeting; else empty → fallback)
 //   footer                   → true / false: add the email footer (CCSL, 9 Oct); anything
 //                              else = the conversation's choice (replies), else Settings
+//   format                   → 30 Nov (outreach.formatChoice): "text" = no HTML copy, "html" = text + HTML copy;
+//                              anything else = the outreach.plainText switch decides (as before)
+//   noSignature              → 30 Nov (outreach.signaturePick): no address signature
 //   recipient                → Phase 3b: { email } of the person to write to (the company
 //                              address, a contact or a linked person). Checked against the
 //                              company's own list; fills {{contact.firstName}}. In test mode
@@ -271,7 +274,7 @@ async function prepareEmail(opts) {
   // I14 (8 Oct): one of the address's other signatures, chosen in Compose.
   const chosenSig = opts.signatureName ? (sender.signatures || []).find((s) => s && s.name === opts.signatureName) : null;
   // A template that signs itself gets no address signature, unless one was picked in Compose.
-  const { text, html } = buildPlainEmail({ bodyText: body.text, signature: chosenSig ? chosenSig.text : (templateSigns ? "" : sender.signature), footerText: footer, unsubscribeUrl, quote });
+  const { text, html } = buildPlainEmail({ bodyText: body.text, signature: opts.noSignature === true ? "" : chosenSig ? chosenSig.text : (templateSigns ? "" : sender.signature), footerText: footer, unsubscribeUrl, quote });
 
   // ── Headers: threading on replies ──
   // No custom Message-ID: Resend silently replaces it with its own (V1,
@@ -292,6 +295,7 @@ async function prepareEmail(opts) {
     callerEmail, settings, isReply, isTest, messageRef, messageId, threadRef, thread, companyId, company,
     senderId, sender, to, toDomain, toList, ccList, subject: subject.text, bodyText: body.text, text, html, headers,
     templateId, variantKey, countsAsOutreach, footer: withFooter,
+    format: ["text", "html"].includes(opts.format) ? opts.format : null, // 30 Nov
     attachments: await Files.resolveAttachments([...templateFiles, ...(Array.isArray(opts.attachments) ? opts.attachments : [])]), // 3 Nov: the template's files, then the ones chosen for this email
     redirectedFrom: isTest && intended && intended !== to ? intended : null,
     contactName, recipientKind: isReply ? (thread.recipientKind || null) : person ? "people" : (recipient?.kind || "company"),
@@ -307,8 +311,12 @@ async function deliverEmail(p, { campaign = null } = {}) {
   let { threadRef } = p;
   // 30 Nov (switch outreach.plainText, André): plain text only, no HTML copy — Outlook / Hotmail spam audits. Attachments (documents,
   // calendar invites) go as before. Production setting; Test = test sends only. The message record keeps what was really sent.
-  const plainSt = await require("../features").jobState("outreach.plainText").catch(() => "off");
-  if (plainSt === "on" || (plainSt === "test" && isTest)) p = { ...p, html: null };
+  // 30 Nov (outreach.formatChoice): a format chosen in the box wins over the switch.
+  if (p.format === "text") p = { ...p, html: null };
+  else if (p.format !== "html") {
+    const plainSt = await require("../features").jobState("outreach.plainText").catch(() => "off");
+    if (plainSt === "on" || (plainSt === "test" && isTest)) p = { ...p, html: null };
+  }
   // 27 Oct: a campaign email retried after Resend refused it goes into the conversation
   // the failed try left — one company, one email, one conversation — not a new one.
   if (!isReply && campaign?.enrolmentId) {
@@ -349,6 +357,7 @@ async function deliverEmail(p, { campaign = null } = {}) {
     redirectedFrom: p.redirectedFrom, approvedBy: campaign?.approvedBy || null,
     recipientKind: p.recipientKind, personalAddress: !!p.personalAddress,
     status: "queued", events: [], attachments: Files.describe(p.attachments), isAutoReply: false, isTest, createdAt: now,
+    ...(p.format ? { format: p.format } : {}),
   });
   await batch.commit();
 

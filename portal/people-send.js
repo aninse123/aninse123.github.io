@@ -5,6 +5,7 @@
 import { auth, db, addReads } from './firebase-config.js';
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-functions.js";
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
+import { isOn, stateOf, currentFlags } from './features.js';
 
 const call = httpsCallable(getFunctions(auth.app, 'us-central1'), 'outreachPeopleSend', { timeout: 120000 });
 
@@ -35,3 +36,10 @@ export function sendNote(r) {
   if (r?.isTest) parts.push('Test mode is on — it went to the test address.');
   return parts.join(' ');
 }
+
+// 30 Nov 2026 (switch outreach.formatChoice): Format — Plain text / Formatted (HTML), per email. The default follows
+// Plain-text emails in production (On → Plain text), the same setting the server uses for Compose and replies.
+export const formatDefault = () => (stateOf(currentFlags(), 'outreach.plainText', 'production') === 'on' ? 'text' : 'html');
+export function syncFormatPick(el) { if (el) el.value = formatDefault(); }
+// The request field: only while the switch is on for this viewer (Off: nothing is sent, as before).
+export const formatField = (el) => (el && isOn('outreach.formatChoice') ? { format: el.value === 'text' ? 'text' : 'html' } : {});

@@ -255,4 +255,28 @@ function esc(str) {
     .replace(/"/g, '&quot;');
 }
 
-module.exports = { buildHtml, buildOutreachHtml };
+// 30 Nov 2026 (switch outreach.formatChoice, André): text versions of the two templates. Plain text sends only
+// buildOutreachText (no brand lines: whoever sends signs in the message); Formatted sends the HTML above plus the
+// text with the same content (brand: true), so the email is no longer HTML-only.
+function docLines({ docName, docCategory, docDescription, docUrl }) {
+  if (!docName) return "";
+  return [`${docCategory || "Document"}: ${docName}`, docDescription || "", docUrl || ""].map((x) => String(x).trim()).filter(Boolean).join("\n");
+}
+function buildOutreachText({ message, docName, docCategory, docUrl, docDescription, legalLines = [], brand: withBrand = false }) {
+  const B = withBrand ? brand() : null;
+  const tail = [...(B ? [B.people.join(" · "), B.host] : []), ...legalLines].map((x) => String(x || "").trim()).filter(Boolean);
+  return [String(message || "").trim(), docLines({ docName, docCategory, docDescription, docUrl }), tail.length ? "--\n" + tail.join("\n") : ""].filter(Boolean).join("\n\n") + "\n";
+}
+function buildNoticeText({ investorName, message, docName, docCategory, docDescription }) {
+  const B = brand();
+  const contacts = B.contacts.slice(0, 2).map((c) => c.email).filter(Boolean).join(" or ");
+  return [
+    investorName ? `Dear ${investorName} team,` : "",
+    String(message || "").trim(),
+    docLines({ docName, docCategory: docCategory || "Document", docDescription }),
+    B.portal ? `View in Investor Portal: ${B.portal}` : "",
+    "--\n" + [B.host, "You are receiving this as a registered investor.", contacts ? `To update your contact details, reach us at ${contacts}` : ""].filter(Boolean).join("\n"),
+  ].filter(Boolean).join("\n\n") + "\n";
+}
+
+module.exports = { buildHtml, buildOutreachHtml, buildOutreachText, buildNoticeText };

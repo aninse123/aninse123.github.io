@@ -15,7 +15,9 @@
 //
 // data: { recipients: [{ email, name }], subject, message, from: "andre"|"antonio"|"noreply",
 //         kind: "outreach"|undefined, combined?, docName?, docCategory?, docDescription?, docUrl?,
-//         footer?: true|false (CCSL, 9 Oct — else the one-to-one default in Settings) }
+//         footer?: true|false (CCSL, 9 Oct — else the one-to-one default in Settings),
+//         format?: "text"|"html" (30 Nov, switch outreach.formatChoice — honoured only with the switch On;
+//                  default Formatted; Formatted now also carries a text version) }
 
 const P = require("../access/perms"); // team access: who may call what
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
@@ -24,7 +26,7 @@ const { REGION, RESEND_READ_KEY, relationshipSenders } = require("./config");
 const { normEmail, isValidEmail } = require("./util");
 const store = require("./store");
 const resend = require("./resend");
-const { buildHtml, buildOutreachHtml } = require("./branded");
+const { buildHtml, buildOutreachHtml, buildOutreachText, buildNoticeText } = require("./branded");
 const { wantsFooter, footerSource } = require("./render");
 const Usage = require("../usage"); // Team & access → Usage (best-effort counters)
 
@@ -43,8 +45,10 @@ const NOTICE_BLOCKING = ["hard_bounce", "complaint", "provider_suppressed"];
 
 function fail(code, reason, message) { throw new HttpsError(code, message, { reason }); }
 
-async function peopleSend(data, caller) {
+async function peopleSend(data, caller, { formatChoice = false } = {}) {
   const { recipients, subject, message, from, kind, combined, docName, docCategory, docDescription, docUrl, footer } = data || {};
+  // 30 Nov (outreach.formatChoice): null = the switch is Off → HTML only, exactly as before.
+  const format = formatChoice ? (data?.format === "text" ? "text" : "html") : null;
   if (!Array.isArray(recipients) || !recipients.length || !String(subject || "").trim() || !String(message || "").trim()) fail("invalid-argument", "missing_fields", "Recipients, subject and message are required.");
   if (recipients.length > MAX_RECIPIENTS) fail("invalid-argument", "too_many", `Too many recipients (max ${MAX_RECIPIENTS}).`);
   const bad = recipients.find((r) => !isValidEmail(normEmail(r?.email)));
@@ -89,13 +93,18 @@ async function peopleSend(data, caller) {
   }
   doc.legalLines = legalLines;
 
+  // Body: HTML only (switch Off, as before); Plain text = text only; Formatted = the HTML plus its text version.
+  const notice = (r) => ({ investorName: r.name, message: msg, docName: docName || "", docCategory: docCategory || "Document", docDescription: docDescription || "" });
+  const bodyOf = (r) => {
+    const outreachLike = isOutreach || !r;
+    if (format === "text") return { text: outreachLike ? buildOutreachText({ message: msg, ...doc }) : buildNoticeText(notice(r)) };
+    const html = outreachLike ? buildOutreachHtml({ message: msg, ...doc }) : buildHtml(notice(r));
+    if (!format) return { html };
+    return { html, text: outreachLike ? buildOutreachText({ message: msg, ...doc, brand: true }) : buildNoticeText(notice(r)) };
+  };
   const emails = combined
-    ? [{ ...base, to: to(list.map((r) => r.email)), subject: tag(list.map((r) => r.email)), html: buildOutreachHtml({ message: msg, ...doc }) }]
-    : list.map((r) => ({
-      ...base, to: to([r.email]), subject: tag([r.email]),
-      html: isOutreach ? buildOutreachHtml({ message: msg, ...doc })
-        : buildHtml({ investorName: r.name, message: msg, docName: docName || "", docCategory: docCategory || "Document", docDescription: docDescription || "" }),
-    }));
+    ? [{ ...base, to: to(list.map((r) => r.email)), subject: tag(list.map((r) => r.email)), ...bodyOf(null) }]
+    : list.map((r) => ({ ...base, to: to([r.email]), subject: tag([r.email]), ...bodyOf(r) }));
 
   const logRef = db().collection("outreachPeopleSends").doc();
   const ids = [];
@@ -110,6 +119,7 @@ async function peopleSend(data, caller) {
     kind: isOutreach ? "outreach" : "notice", from: sender.email, subject: subj, combined: !!combined, footer: !!legalLines.length,
     recipients: list.map((r) => r.email), sent: emails.length, skipped, resendIds: ids,
     isTest: !!redirect, redirectedTo: redirect, docName: docName || null, by: caller, at: FieldValue.serverTimestamp(),
+    ...(format ? { format } : {}),
   });
   await Usage.countEmail({ kind: isOutreach ? "relationship" : "notice", isTest: !!redirect, by: caller, n: emails.length });
   return { sent: emails.length, skipped, isTest: !!redirect };
@@ -123,7 +133,8 @@ exports.outreachPeopleSend = onCall({ region: REGION, secrets: [RESEND_READ_KEY]
   if (!P.hasPerm(request, need)) fail("permission-denied", "not_admin", "You don't have permission to send these emails.");
   // Relationship emails are a switchable feature; Admin notices to investors never are.
   if (["crm", "network"].includes(request.data?.context)) await Feat.requireFeature(request, "outreach.relationship");
-  try { return await peopleSend(request.data, caller); }
+  const formatChoice = await Feat.isOnFor(request, "outreach.formatChoice").catch(() => false); // 30 Nov
+  try { return await peopleSend(request.data, caller, { formatChoice }); }
   catch (e) {
     if (e instanceof HttpsError) throw e;
     logger.error("outreachPeopleSend failed", { message: e.message, resendName: e.resendName });
