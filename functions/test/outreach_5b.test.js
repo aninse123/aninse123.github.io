@@ -92,7 +92,7 @@ function makeRes() { const r = {}; return { r, res: { status(c) { r.code = c; re
   // Unsubscribe from this recurring email only
   const toRui = sends.find((x) => x.body.to[0] === "rui@beta.pt") || sends[1];
   const who = toRui.body.to[0];
-  const token = toRui.body.headers["List-Unsubscribe"].slice(1, -1).split("/u/")[1];
+  const token = require("../outreach/util.js").makeUnsubToken(toRui.body.tags[0].value, "secret-UNSUBSCRIBE_SECRET"); // 30 Nov: no header; same token as a sent link
   const m = makeRes();
   await fns.outreachUnsubscribe({ method: "POST", path: "/" + token, rawBody: Buffer.from("List-Unsubscribe=One-Click") }, m.res);
   ok("opt-out recorded for this recurring email, not the global list", m.r.code === 200 && /Atualização mensal a investidores/.test(m.r.body) && docs("outreachOptOuts").some((o) => o.campaignId === rid && o.email === who) && !get(`outreachSuppression/${who}`));

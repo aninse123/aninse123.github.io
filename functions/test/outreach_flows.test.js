@@ -110,8 +110,7 @@ async function webhook(evt, { badSig = false, svixId } = {}) {
   ok("subject rendered with short name", sent.body.subject === "Search funds — Metalúrgica Silva");
   ok("fallback used for empty contact name", sent.body.text.startsWith("Olá equipa da Metalúrgica Silva,"));
   ok("no custom Message-ID (Resend assigns it)", !("Message-ID" in sent.body.headers));
-  ok("List-Unsubscribe via douropartners.pt/u/", /^<https:\/\/douropartners\.pt\/u\/reqAAAAAAAAAAAA1\.[\w-]+>$/.test(sent.body.headers["List-Unsubscribe"]));
-  ok("one-click header", sent.body.headers["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click");
+  ok("no List-Unsubscribe / one-click headers (30 Nov: Outlook spam)", !("List-Unsubscribe" in sent.body.headers) && !("List-Unsubscribe-Post" in sent.body.headers));
   ok("om tag + idempotency key", sent.body.tags[0].value === "reqAAAAAAAAAAAA1" && sent.headers["Idempotency-Key"] === "reqAAAAAAAAAAAA1");
   ok("no footer by default (CCSL, 9 Oct) and no [TESTE] placeholder", !sent.body.text.includes("\n--\n") && !sent.body.text.includes("[TESTE]"));
   const msg1 = store.get("outreachMessages/reqAAAAAAAAAAAA1");
@@ -274,8 +273,8 @@ async function webhook(evt, { badSig = false, svixId } = {}) {
   ok("email.sent from a warming address ignored", w.body === "ignored");
 
   console.log("\n=== unsubscribe endpoint ===");
-  const unsubUrl = sent.body.headers["List-Unsubscribe"].slice(1, -1);
-  const token = unsubUrl.split("/u/")[1];
+  // 30 Nov: no header any more; links already sent (and a footer's {{unsubscribeUrl}}) carry this same token
+  const token = require("../outreach/util.js").makeUnsubToken(sent.body.tags[0].value, "secret-UNSUBSCRIBE_SECRET");
   let m1 = makeRes();
   await fns.outreachUnsubscribe({ method: "GET", path: "/" + token, rawBody: Buffer.from("") }, m1.res);
   ok("GET shows confirm page, no suppression yet", m1.r.code === 200 && m1.r.body.includes("Confirmar remoção") && !store.get("outreachSuppression/andrenorocha@gmail.com"));

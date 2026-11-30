@@ -273,14 +273,14 @@ async function prepareEmail(opts) {
   // A template that signs itself gets no address signature, unless one was picked in Compose.
   const { text, html } = buildPlainEmail({ bodyText: body.text, signature: chosenSig ? chosenSig.text : (templateSigns ? "" : sender.signature), footerText: footer, unsubscribeUrl, quote });
 
-  // ── Headers: threading on replies, one-click unsubscribe ──
+  // ── Headers: threading on replies ──
   // No custom Message-ID: Resend silently replaces it with its own (V1,
   // 2026-09-24). The real ID arrives with the delivery webhook, which stores it
   // on the message and the thread so replies still match by header.
-  const headers = {
-    "List-Unsubscribe": `<${unsubscribeUrl}>`,
-    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-  };
+  // 30 Nov (André): no List-Unsubscribe / one-click headers. Outlook / Hotmail put our 1:1 emails in spam and the audits
+  // pointed at this header (it marks an email as bulk). A footer with {{unsubscribeUrl}} still carries the link, and links
+  // already sent keep working (outreachUnsubscribe).
+  const headers = {};
   if (isReply) {
     const chain = (thread.rfcIds || []).slice(-10);
     const lastInbound = thread.lastInboundRfcId || chain[chain.length - 1];

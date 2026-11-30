@@ -54,7 +54,7 @@ const newEmail = (extra = {}) => send({ companyId: "co1", senderId: SENDER, subj
   seed({}, null);
   let r = await newEmail();
   ok("a real send works with no footer saved at all (no more compliance_missing)", r.ok === true && !last().text.includes("\n--\n") && !last().text.includes("[TESTE]"));
-  ok("…and still carries Gmail's hidden one-click unsubscribe", /douropartners\.pt\/u\//.test(last().headers["List-Unsubscribe"]));
+  ok("…and no hidden unsubscribe header any more (30 Nov: Outlook spam)", !("List-Unsubscribe" in (last().headers || {})));
 
   seed();
   r = await newEmail();
