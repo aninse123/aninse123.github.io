@@ -131,6 +131,20 @@ function stripQuoted(text) {
   return lines.join("\n").trim();
 }
 
+// Outlook's own text version of a list puts each marker on a line by itself ("  1.\nApresentação: de acordo": the item is a
+// <div> inside the <li>). Join a line that is only a list marker (1. 2) a. a) • - *) with the next line when that one has text.
+// (30 Nov 2026, switch outreach.inboundListFix)
+const LONE_MARK_RE = /^([ \t]*)(\d{1,3}[.)]|[a-zA-Z][.)]|[•·*-])[ \t]*\r?$/;
+function joinListMarkers(text) {
+  const lines = String(text || "").split("\n"), out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = LONE_MARK_RE.exec(lines[i]), next = lines[i + 1];
+    if (m && next != null && next.trim() && !LONE_MARK_RE.test(next)) { out.push(`${m[1]}${m[2]} ${next.trimStart()}`); i++; }
+    else out.push(lines[i]);
+  }
+  return out.join("\n");
+}
+
 function htmlToText(html) {
   return String(html || "")
     .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
@@ -203,6 +217,6 @@ function tagValue(tags, name) {
 module.exports = {
   parseAddress, normEmail, domainOf, localOf, isFreeMail, isValidEmail, isTestRecipient,
   utcDayKey, checkMx, headerValue, extractMessageIds, isAutoReply, looksLikeUnsubscribe,
-  stripQuoted, htmlToText, escapeHtml, sanitizeFilename, extensionOf,
+  stripQuoted, htmlToText, joinListMarkers, escapeHtml, sanitizeFilename, extensionOf,
   makeUnsubToken, verifyUnsubToken, verifySvixSignature, tagValue,
 };

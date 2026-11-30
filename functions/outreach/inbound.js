@@ -10,7 +10,7 @@ const { logger } = require("firebase-functions");
 const { RESEND_READ_KEY, MATCH_WINDOW_DAYS, MAX_ATTACHMENT_BYTES, MAX_INLINE_HTML_BYTES, RISKY_EXTENSIONS } = require("./config");
 const {
   parseAddress, normEmail, domainOf, localOf, isFreeMail, headerValue, extractMessageIds,
-  isAutoReply, looksLikeUnsubscribe, stripQuoted, htmlToText, sanitizeFilename, extensionOf,
+  isAutoReply, looksLikeUnsubscribe, stripQuoted, htmlToText, joinListMarkers, sanitizeFilename, extensionOf,
 } = require("./util");
 const { getReceivedEmail, listReceivedAttachments } = require("./resend");
 const store = require("./store");
@@ -150,7 +150,9 @@ async function handleReceived(data) {
   const references = headerValue(headers, "references") || null;
   const refIds = [...new Set([...extractMessageIds(references), ...extractMessageIds(inReplyTo)])];
 
-  const text = full.text || htmlToText(full.html);
+  const rawText = full.text || htmlToText(full.html);
+  // 30 Nov (switch outreach.inboundListFix): Outlook's text puts each list number on a line by itself
+  const text = (await Feat.jobState("outreach.inboundListFix").catch(() => "off")) === "on" ? joinListMarkers(rawText) : rawText;
   const snippet = stripQuoted(text).slice(0, 2000);
   let autoReply = isAutoReply(headers, subject);
 
