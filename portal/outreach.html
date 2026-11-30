@@ -828,6 +828,8 @@
     import { guardPage } from './access.js';
     import { INSTANCE } from './instance-config.js';
     import { isOn, stateOf, currentFlags } from './features.js';
+    import { installListBars } from './text-lists.js'; // 30 Nov (outreach.listButtons): • / 1. / a) lists in plain-text message boxes
+    installListBars('#cBody, #replyText, .variant textarea[data-f="body"], textarea[id^="ibody-"], textarea[data-dbody]', () => isOn('outreach.listButtons'));
     import { ownerPanelHtml, wireOwnerPanel, readOwnerChoices, readOwnerMentions, readOwnerKnown, relatedLine, leadText, relatedActLine, relatedRisk } from './owner-panel.js'; // 22 Oct (outreach.ownerAware)
     import { nameCheckPanelHtml, nameCheckLine, wireNameCheck } from './name-check-ui.js'; // 26 Oct (search.emailNameCheck)
     import { MAX_FILES, MAX_EACH, MAX_TOTAL, TYPES, extOf, safeName, contentTypeFor, fmtSize, fileProblem, ZONES, zoneToUtc, isEmail, mergeGuests, buildIcs } from './attachments.js'; // 3 Nov: files on outgoing email, calendar invites
