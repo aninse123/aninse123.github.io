@@ -72,6 +72,26 @@ const dnsFor = (map) => ({
   await RL.setRecipients({ enrolmentId: "en1", emails: [] }, "andre", { deps: d2 });
   ok("an empty choice goes back to the campaign's policy", store.get("outreachEnrolments/en1").recipient === null && store.get("outreachEnrolments/en1").recipientList === null);
 
+  // 30 Nov (Joper, 2830): the old first address was held ("same inbox"); choosing another first address drops that hold
+  const later = new Date(Date.now() + 20 * 864e5);
+  store.set("outreachEnrolments/en1", { ...store.get("outreachEnrolments/en1"), recipient: { email: "joao@empresa.pt", kind: "person" }, recipientList: ["joao@empresa.pt"],
+    holdKind: "same_inbox", holdReason: { why: "emailed", email: "joao@empresa.pt", companyName: "TOMIX" }, lastError: "Waiting: joao@empresa.pt is also the address of TOMIX", nextActionAt: later });
+  await RL.setRecipients({ enrolmentId: "en1", emails: ["geral@empresa.pt"] }, "andre", { deps: d2 });
+  const h = store.get("outreachEnrolments/en1");
+  const nextMs = h.nextActionAt?.toMillis ? h.nextActionAt.toMillis() : new Date(h.nextActionAt).getTime();
+  ok("a new first address drops the old address's hold and is checked at the next run (Joper)", h.recipient.email === "geral@empresa.pt" && h.holdKind === null && h.holdReason === null && h.lastError === null && nextMs <= Date.now());
+  store.set("outreachEnrolments/en1", { ...h, holdKind: "same_inbox", holdReason: { email: "geral@empresa.pt" }, lastError: "Waiting: geral@…", nextActionAt: later });
+  await RL.setRecipients({ enrolmentId: "en1", emails: ["geral@empresa.pt", "joao@empresa.pt"] }, "andre", { deps: d2 });
+  ok("…the hold check leaves the order as chosen", store.get("outreachEnrolments/en1").recipientList.join() === "geral@empresa.pt,joao@empresa.pt");
+  ok("…but a hold on the address that stays first is kept", store.get("outreachEnrolments/en1").holdKind === "same_inbox");
+
+  // 30 Nov (Joper): an extra address chosen as the new first address — its old track says so instead of "Removed by"
+  store.set("outreachEnrolments/en1", { ...store.get("outreachEnrolments/en1"), holdKind: null, holdReason: null });
+  await RL.setRecipients({ enrolmentId: "en1", emails: ["geral@empresa.pt", "joao@empresa.pt"], all: true }, "andre", { deps: d2, multi: true });
+  await RL.setRecipients({ enrolmentId: "en1", emails: ["joao@empresa.pt"], all: true }, "andre", { deps: d2, multi: true });
+  const t1 = store.get("outreachEnrolments/en1__t1");
+  ok("the extra address that became the first address: its old track says 'Now the first address'", store.get("outreachEnrolments/en1").recipient.email === "joao@empresa.pt" && t1 && t1.status === "removed" && /^Now the first address/.test(t1.stopReason || ""));
+
   store.set("outreachEnrolments/en1", { ...store.get("outreachEnrolments/en1"), threadId: "t1", currentStep: 1 });
   ok("after the first email it can no longer change", (await bad(["geral@empresa.pt"])) === "already_started" && (await RL.recipientsFor({ enrolmentId: "en1" }, { deps: d2 })).locked === true);
 

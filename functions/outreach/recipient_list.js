@@ -10,7 +10,7 @@ const { companyRecipients, pickByPolicy } = require("./recipients");
 const { domainStates } = require("./mail_domain");
 const { normEmail } = require("./util");
 
-const { db, FieldValue } = store;
+const { db, FieldValue, Timestamp } = store;
 const MAX_LIST = 10;
 const Tracks = require("./tracks"); // several recipients (30 Oct, switch outreach.multiRecipient)
 
@@ -82,10 +82,15 @@ async function setRecipients({ enrolmentId, emails, all }, caller, { deps, multi
     await ref.update({ recipientList: want, recipientListBy: caller, recipientListAt: FieldValue.serverTimestamp() });
     return { ok: true, list: want, ...r };
   }
-  if (!want.length) { await Tracks.syncTracks(enrolmentId, [], caller); await ref.update({ recipient: null, recipientList: null, recipientListBy: caller, recipientListAt: FieldValue.serverTimestamp() }); return { ok: true, list: [] }; }
+  // 30 Nov (Joper, 2830): a hold ("same inbox": the old first address was written to for another company) belongs to that address.
+  // When the first address changes before email 1, the hold goes with it and the scheduler checks the new address at its next run;
+  // it holds it again only if the new address has its own conflict.
+  const unhold = (newEmail) => (e.holdKind && normEmail(e.holdReason?.email || e.recipient?.email) !== normEmail(newEmail))
+    ? { holdKind: null, holdReason: null, lastError: null, ...(e.status === "active" ? { nextActionAt: Timestamp.now() } : {}) } : {};
+  if (!want.length) { await Tracks.syncTracks(enrolmentId, [], caller); await ref.update({ recipient: null, recipientList: null, recipientListBy: caller, recipientListAt: FieldValue.serverTimestamp(), ...unhold(null) }); return { ok: true, list: [] }; }
   const first = byEmail.get(want[0]);
   const recipient = { email: first.email, name: first.name || "", kind: first.kind, ...(first.personId ? { personId: first.personId } : {}) };
-  await ref.update({ recipient, recipientList: want, recipientListBy: caller, recipientListAt: FieldValue.serverTimestamp() });
+  await ref.update({ recipient, recipientList: want, recipientListBy: caller, recipientListAt: FieldValue.serverTimestamp(), ...unhold(first.email) });
   const r = await Tracks.syncTracks(enrolmentId, all ? extras(want) : [], caller);
   return { ok: true, list: want, recipient, ...r };
 }

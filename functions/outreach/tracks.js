@@ -54,7 +54,9 @@ async function syncTracks(rootId, list, caller, { late = false, maxExtras = MAX_
     const s = d.data(), em = normEmail(s.recipient?.email);
     if (!LIVE_ENROLMENT.includes(s.status)) continue;
     if (want.has(em)) { want.delete(em); continue; }
-    if (await campaigns().endEnrolment(d.ref, "removed", `Removed by ${caller}`)) removed++;
+    // 30 Nov (Joper): an extra address chosen as the new first address is not dropped: it now runs as the company's first address
+    const moved = em && em === normEmail(root.recipient?.email);
+    if (await campaigns().endEnrolment(d.ref, "removed", moved ? `Now the first address (chosen by ${caller})` : `Removed by ${caller}`)) removed++;
   }
   let n = sibs.reduce((m, d) => Math.max(m, d.data().trackIndex || 0), 0);
   for (const [email, r] of want) {
