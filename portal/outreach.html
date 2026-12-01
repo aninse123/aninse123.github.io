@@ -2328,6 +2328,7 @@
       $('campInfoBtn')?.addEventListener('click', () => openCampaignInfo(t));
       $('taskBtn')?.addEventListener('click', () => openThreadTask(t));
       $('closeBtn')?.addEventListener('click', () => openCloseThread(t));
+      fillReplyClose(t);
       $('reopenBtn')?.addEventListener('click', (e) => reopenThread(t, e.currentTarget));
     }
 
@@ -2507,6 +2508,16 @@
         $('closeStopHint').textContent = `(${[...new Set(live.map(e => '“' + (e.campaignName || 'campaign') + '”'))].join(', ')}: ends its automatic emails)`;
       }).catch(() => { if ($('closeStopHint')) $('closeStopHint').textContent = '(could not check the campaigns)'; });
     }
+    // 1 Dec (André): the same Close / Reopen in the reply box's row (next to Forward and Task or activity). Filled here and
+    // again each time the thread head is drawn, so it follows the conversation without redrawing the box (typed text stays).
+    function fillReplyClose(t) {
+      const slot = $('replyCloseSlot'); if (!slot) return;
+      slot.innerHTML = !isOn('outreach.threadClose') ? '' : plainClosed(t)
+        ? '<button type="button" class="chip" id="replyReopenBtn" data-perm="out.write" title="Back to Replied, Waiting or Sent, as the conversation stands">↺ Reopen</button>'
+        : t.status !== 'closed' ? '<button type="button" class="chip" id="replyCloseBtn" data-perm="out.write" title="The conversation is finished: out of Needs our reply and Waiting, into Closed. Nobody is suppressed.">✓ Close</button>' : '';
+      $('replyCloseBtn')?.addEventListener('click', () => openCloseThread(t));
+      $('replyReopenBtn')?.addEventListener('click', (e) => reopenThread(t, e.currentTarget));
+    }
     async function reopenThread(t, btn) {
       const unbusy = busyBtn(btn, 'Reopening…');
       try { const r = (await callSend({ action: 'reopenThread', threadId: t.id })).data; toast(`Reopened: ${THREAD_PILL[r.status]?.[0] || r.status}.`); }
@@ -2639,6 +2650,7 @@
             <button type="button" class="chip" data-rmode="all" title="Everyone in To and Cc of the last email, except our own addresses">↩ Reply all</button>
             <button type="button" class="chip" id="replyFwdBtn" data-perm="out.write" title="Send this whole conversation to a team member (or yourself)">↪ Forward</button>
             <button type="button" class="chip" id="replyTaskBtn" data-perm="out.tasks" title="Plan a call or other task for this company — or record one that already happened">＋ Task or activity</button>
+            <span id="replyCloseSlot" style="display:contents;"></span>
           </div>
           <div class="field rcpt__row"><label for="replyTo">To</label><input id="replyTo" type="text" autocomplete="off" spellcheck="false"></div>
           <div class="field rcpt__row"><label for="replyCc">Cc</label><input id="replyCc" type="text" autocomplete="off" spellcheck="false" placeholder="Add addresses, separated by commas"></div>
@@ -2666,6 +2678,7 @@
       replyAtt.ids = []; renderAttachBox('replyAtt', replyAtt, { invite: true, inviteCtx: () => replyInviteCtx(t), onInvite: (id) => addTeamGuestsToCc(id) }); // 3 Nov
       $('replyFwdBtn')?.addEventListener('click', () => openForward(t));
       $('replyTaskBtn')?.addEventListener('click', () => openThreadTask(t));
+      fillReplyClose(t);
       box.querySelectorAll('[data-rmode]').forEach(b => b.addEventListener('click', () => { replyMode = b.dataset.rmode; replyEdited = false; fillReplyRecipients(); }));
       ['replyTo', 'replyCc'].forEach(id => $(id).addEventListener('input', () => { replyEdited = true; }));
       fillReplyRecipients();
