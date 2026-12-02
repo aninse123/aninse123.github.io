@@ -7388,6 +7388,7 @@ ${num(c.stats?.enrolled || 0)} ${c.audienceType === 'people' ? 'people' : 'compa
           const r = await campCall(payload, (x) => payload.result ? answerToast(x) : x.status === 'open' ? `Saved — next attempt on ${dayFmt.format(new Date(x.dueAt))}.` : x.sequence === 'stopped' ? `Saved — the sequence stopped for this ${t.companyId ? 'company' : 'person'}.` : outcome === 'skipped' ? 'Step skipped.' : 'Saved.');
           if (r) {
             taskPick.delete(t.id);
+            showTaskSaved(el, t, r, payload); // 2 Dec: the card says it saved, without waiting for the list
             clearTaskDirty(t.id);
             if (nwv?.save && nwv.person?.personId && nwv.number) { try { if (await savePhoneOnPerson(t, nwv.person.personId, nwv.number)) toast(`${nwv.number} saved on ${nwv.person.name}.`); } catch (e) { toast('The number could not be saved on the person: ' + errText(e)); } }
             if (addCrm && (addCrm.value || addCrm.name)) openAddToCompany(t, '', { type: addCrm.type, value: addCrm.value, display: addCrm.display }, null, addCrm.name);
@@ -7423,10 +7424,27 @@ ${num(c.stats?.enrolled || 0)} ${c.audienceType === 'people' ? 'people' : 'compa
       return true;
     }
     function clearTaskDirty(id) { taskDirty.delete(id); if (todoHeld && !taskDirty.size) renderTodo(); }
+    // 2 Dec (António, Jacinto: "fica em Saving…" and he saved three times): when the server answers, the card closes itself with a
+    // green line — what was saved and, for a reminder, where the new task is — instead of waiting for the list to be drawn again
+    // (held by another card with unsaved edits, or skipped while the focus was in a card).
+    function taskSavedText(t, x, payload) {
+      const res = payload.result ? CALL_RESULTS.find(([k]) => k === payload.result)?.[1] : '';
+      const parts = [`✓ Saved: ${pickedLabel(t, payload.outcome)}${res ? ' · ' + res : ''}.`];
+      if (x.status === 'open' && x.dueAt) parts.push(`This task opens again on ${dayFmt.format(new Date(x.dueAt))}${payload.result ? ' at ' + new Date(x.dueAt).toTimeString().slice(0, 5) : ''}.`);
+      if (x.reminderTaskId && payload.reminder?.at) parts.push(`Next follow-up: ${CHANNEL_LABELS[payload.reminder.channel] || 'task'} on ${dayFmt.format(new Date(payload.reminder.at))}, a new task under Later.`);
+      if (x.stopped) parts.push('The sequence stopped.');
+      return parts.join(' ');
+    }
+    function showTaskSaved(el, t, x, payload) {
+      if (!keepEditsOn() || !el.isConnected) return;
+      el.classList.add('task--saved');
+      el.innerHTML = `<div class="note" style="margin:0;background:var(--success-bg, #E8F3E6);color:var(--success, #2F5A25);" data-tsaved>
+        <b>${esc(t.companyName || t.personName || t.personEmail || '')}</b> — ${esc(taskSavedText(t, x, payload))}</div>`;
+    }
     function showTodoHeld() {
       todoHeld = true;
       if ($('todoView').querySelector('[data-todoheld]')) return;
-      $('todoView').insertAdjacentHTML('afterbegin', `<div class="note" data-todoheld style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+      $('todoView').insertAdjacentHTML('afterbegin', `<div class="note" data-todoheld style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:8px;z-index:5;box-shadow:0 2px 8px rgba(0,0,0,.08);">
         <span>Tasks changed. The list updates when you save the task you are filling in, so nothing you wrote is lost.</span>
         <button type="button" class="btn btn--ghost btn--sm" data-todorefresh style="margin-left:auto;">Refresh now</button></div>`);
       $('todoView').querySelector('[data-todorefresh]').addEventListener('click', () => {
