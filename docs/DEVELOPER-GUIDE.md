@@ -24,7 +24,7 @@ This portal runs for more than one team, each in its **own Firebase project** (d
 - Branches: `staging` → `main`. Develop on a branch, merge to `staging`, then `main`.
 - `douro-partners` is currently **one** Firebase project: a `firestore.rules`, `storage.rules` or `functions` deploy goes live immediately for real users. Run `node tests/rules/check_rules.cjs` (nothing is deployed) and `cd functions && npm test` first. Rules changes: never late evening, never mid-campaign.
 - Never deploy to a project that does not match the team you built for (`scripts/deploy.cjs` enforces this: the project always comes from `instances/<alias>/instance.json`).
-- Pushes to GitHub are done by the owner in their own terminal (two accounts on the machine).
+- Pushes to `main` are done by the owner. An agent may push to `staging` only after the owner's yes.
 
 ## Tests
 - `cd functions && npm test` — Cloud Functions against an in-memory Firestore.
