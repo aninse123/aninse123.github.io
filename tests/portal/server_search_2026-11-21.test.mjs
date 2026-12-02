@@ -150,4 +150,46 @@ ok('everything loaded: 🔍 uses what is loaded (0 reads), except people emails 
 ok('the old name / NIF / phone look-ups are still there for the switch Off', page.includes('async function searchNameSupplement(text){') && page.includes('function triggerCompanySearch(){'));
 ok('release switch in the catalog and the portal', catalog.includes('"search.serverFilters"') && feats.includes("'search.serverFilters'"));
 
+// ── 2 Dec: filter layout (P1–P4, P6), More filters (N) (P7), the empty table says what to do (P5) ──
+const advEl = { classList: { contains: () => false }, contains: (el) => !!el?.inAdv };
+const els = {};
+const e = {
+  console, Set, Map, String, Number,
+  document: { getElementById: (id) => els[id] },
+  isOn: (k) => e.ON.has(k), ON: new Set(['search.serverFilters']),
+  FILTER_INPUT_IDS: ['searchInput', 'caeFilter', 'nuts2Filter', 'contactableFilter', 'tierFilter', 'revMin'],
+  esc: (s) => String(s), fullyLoaded: false, companies: new Array(300), cachedTotalCount: 39064, dbResults: null,
+  serverFilterSig: () => e.SIG, SIG: '', currentServerInputs: () => e.INPUTS, INPUTS: {},
+  serverSearchPlan: (f) => (f.cae ? [{ label: `CAE ${f.cae}*` }] : []),
+};
+const setEls = (vals, inAdv) => { for (const [id, v] of Object.entries(vals)) els[id] = { value: v, inAdv: inAdv.includes(id) }; };
+els.advFilterBtn = { textContent: '' }; els.advFilters = advEl;
+vm.createContext(e);
+vm.runInContext([grab('function serverFiltersOn(', ONE), grab('function activeDbResults(', ONE), grab('function updateMoreFiltersLabel('), grab('function emptyListHtml('), 'globalThis.U = { updateMoreFiltersLabel, emptyListHtml };'].join('\n'), e);
+setEls({ searchInput: '', caeFilter: '3230', nuts2Filter: 'PT11 - Norte', contactableFilter: 'yes', tierFilter: '', revMin: '' }, ['nuts2Filter', 'contactableFilter', 'tierFilter', 'revMin']);
+els.advFilterBtn = { textContent: '' }; els.advFilters = advEl;
+e.U.updateMoreFiltersLabel();
+ok('More filters closed with 2 hidden filters set: "More filters (2) ▾" (CAE in the top row is not counted)', els.advFilterBtn.textContent === 'More filters (2) ▾');
+advEl.classList.contains = () => true; e.U.updateMoreFiltersLabel();
+ok('open: no count, arrow up', els.advFilterBtn.textContent === 'More filters ▴');
+advEl.classList.contains = () => false; e.ON.delete('search.serverFilters'); e.U.updateMoreFiltersLabel();
+ok('switch Off: "More filters ▾" as before', els.advFilterBtn.textContent === 'More filters ▾');
+ok('switch Off: the empty table as before', e.U.emptyListHtml('list').includes('No companies found') && e.U.emptyListHtml('list').includes('Adjust filters or add a company.'));
+e.ON.add('search.serverFilters');
+e.INPUTS = { cae: '3230' }; e.SIG = 'x';
+let h = e.U.emptyListHtml('list');
+ok('empty among the loaded with a database filter: says so and offers 🔍 Search the whole database', h.includes('No match among the 300 loaded companies') && h.includes('The database has 39,064') && h.includes('(here: CAE 3230*)') && h.includes('data-sf-act="search"'));
+e.INPUTS = {}; h = e.U.emptyListHtml('list');
+ok('only filters the database cannot search: says which ones it can, offers Load all', h.includes('None of these filters can be searched') && h.includes('data-sf-act="loadall"'));
+e.SIG = ''; ok('nothing set at all: as before', e.U.emptyListHtml('list').includes('No companies found'));
+e.dbResults = { sig: 'old' }; e.SIG = 'new'; h = e.U.emptyListHtml('grouped');
+ok('database results with 0 after a filter change: Search again and Back to list (Grouped too)', h.includes('No match in the database results') && h.includes('The filters changed after the search.') && h.includes('data-sf-act="search"') && h.includes('data-sf-act="back"'));
+e.dbResults = null; e.fullyLoaded = true; e.INPUTS = { cae: '3230' };
+ok('everything loaded: as before', e.U.emptyListHtml('list').includes('No companies found'));
+ok('layout wiring: Tier and Sector into More filters, CAE into the top row, text on the magnifier, put back with the switch Off',
+  page.includes("sfMove(sector, adv, adv.firstChild); sfMove(tier, adv, adv.firstChild);") && page.includes('sfMove(cae, toolbar);') && page.includes("btn.textContent = '🔍 Search database';")
+  && page.includes('[tier, sector, cae].forEach(sfRestore);') && page.includes("document.body.classList.toggle('sf-layout', on);"));
+ok('second 🔍 and Clear all: in More filters and in the top row; CSS only with body.sf-layout', page.includes('id="advSearchBtn"') && page.includes('id="clearFiltersTopBtn"') && page.includes('body:not(.sf-layout) .sf-only { display: none; }') && page.includes("addEventListener('click', () => document.getElementById('clearFiltersBtn').click())"));
+ok('the list and Grouped use the new empty message', page.includes("${emptyListHtml('list')}") && page.includes("${emptyListHtml('grouped')}"));
+
 if (fail) { console.log(`\n${fail} FAILED`); process.exit(1); } else console.log('\nAll passed');

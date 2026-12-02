@@ -97,6 +97,25 @@
     .adv-filters { display: none; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px; background: #FAFAF8; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 14px; }
     .adv-filters.open { display: flex; }
     .results-count { font-size: 0.8rem; color: var(--text-light); }
+    /* 2 Dec (search.serverFilters): the new filter layout. Row 1: the views and the count; row 2: text, Stage, Owner,
+       Fit, CAE, 🔍 Search database, Clear all, More filters. Without body.sf-layout nothing here applies. */
+    body:not(.sf-layout) .sf-only { display: none; }
+    .btn--search { background: var(--primary); color: var(--white); border: 1px solid var(--primary); }
+    .btn--search:hover { background: var(--primary-dark); }
+    body.sf-layout .toolbar > * { order: 20; }
+    body.sf-layout .toolbar > .view-toggle { order: 0; }
+    body.sf-layout #resultsCount { order: 1; margin-left: auto; }
+    body.sf-layout #sfRowBreak { order: 2; flex-basis: 100%; height: 0; }
+    body.sf-layout #searchInput { order: 3; }
+    body.sf-layout #stageFilter { order: 4; }
+    body.sf-layout #ownerFilter { order: 5; }
+    body.sf-layout .toolbar > .sf-fit { order: 6; }
+    body.sf-layout .toolbar > .sf-cae { order: 7; }
+    body.sf-layout #nifSearchBtn { order: 8; }
+    body.sf-layout #clearFiltersTopBtn { order: 9; }
+    body.sf-layout #advFilterBtn { order: 10; }
+    body.sf-layout #nifSearchStatus, body.sf-layout #phoneSearchStatus { order: 11; }
+    body.sf-layout #advSearchBtn { margin-left: auto; }
     .db-results-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface, #fff); font-size: 0.82rem; }
     .nace-label { font-size: 0.74rem; color: var(--primary); font-style: italic; }
 
@@ -506,6 +525,9 @@
       <select class="filter-sel" id="sectorFilter"><option value="">All Sectors</option></select>
       <button class="btn btn--ghost btn--sm" id="advFilterBtn">More filters ▾</button>
       <span class="results-count" id="resultsCount" style="margin-left:auto;"></span>
+      <!-- 21 Nov / 2 Dec (search.serverFilters): shown only with the new filter layout (body.sf-layout) -->
+      <span class="sf-only sf-row-break" id="sfRowBreak"></span>
+      <button class="btn btn--ghost btn--sm sf-only" id="clearFiltersTopBtn">Clear all</button>
     </div>
 
     <!-- Advanced filters -->
@@ -531,6 +553,7 @@
       <select class="filter-sel" id="followUpFilter" data-feature="outreach.callResults" title="Companies that said “not now” on a call (or by another channel) and have a date to be contacted again — set from Outreach, with a task on that day"><option value="">Next follow-up: Any</option><option value="any">Has a next follow-up</option><option value="due">Follow-up due (today or earlier)</option><option value="30">Follow-up in the next 30 days</option></select>
       <select class="filter-sel" id="sameEmailFilter" data-feature="search.sameEmail" title="Same company email address as another CRM company (the full address). Possible link = not the same group and not yet confirmed or dismissed; the company's Ownership tab also checks the people in Orbis."><option value="">Same email: Any</option><option value="possible">Possible same-email link</option><option value="confirmed">Same email, confirmed</option></select>
       <input type="hidden" id="groupKeyFilter"><span class="badge badge-blue" id="groupKeyChip" data-feature="search.ownership" style="display:none;align-self:center;"></span>
+      <button class="btn btn--sm btn--search sf-only" id="advSearchBtn" title="Search the whole database with this text and the filters">🔍 Search database</button>
       <button class="btn btn--ghost btn--sm" id="clearFiltersBtn">Clear all</button>
     </div>
 
@@ -3570,11 +3593,15 @@ function showCompanyToolbar(show){
   const fitGroup = document.getElementById('fitMin')?.closest('.filter-group');
   if (fitGroup) fitGroup.style.display = show ? '' : 'none';
   if (!show) document.getElementById('advFilters').classList.remove('open');
+  // 2 Dec (search.serverFilters): with the new layout the CAE box and a Clear all sit in the toolbar too
+  showEl('clearFiltersTopBtn', show);
+  const caeGroup = document.getElementById('caeFilter')?.closest('.filter-group');
+  if (caeGroup && document.body.classList.contains('sf-layout')) caeGroup.style.display = show ? '' : 'none';
 }
 function renderList(){
   showCompanyToolbar(viewMode !== 'people');
   // 21 Nov (search.serverFilters): the results bar and the Pipeline Overview follow the database results (D3, D9).
-  if (isOn('search.serverFilters')) { renderDbResultsBar(activeDbResults() ? getFiltered().length : 0); renderSummary(); }
+  if (isOn('search.serverFilters')) { renderDbResultsBar(activeDbResults() ? getFiltered().length : 0); renderSummary(); updateMoreFiltersLabel(); }
   else showEl('dbResultsBar', false);
   if (viewMode === 'people') return renderPeople();
   if (viewMode === 'grouped') return renderGrouped();
@@ -3584,7 +3611,7 @@ function renderList(){
   renderResultsCount(list.length);
   const tbody = document.getElementById('companyBody');
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="17"><div class="empty"><div class="empty__icon">🔍</div><div class="empty__title">No companies found</div><div>Adjust filters or add a company.</div></div></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="17">${emptyListHtml('list')}</td></tr>`; // 2 Dec: says what to do with the switch on
     showEl('pagination', false);
     return;
   }
@@ -3693,7 +3720,7 @@ function renderGrouped(){
   groupedDataCache = groups;
   groupedExpandedFull = new Set();
   const secNames = Object.keys(groups).sort();
-  if (!secNames.length) { document.getElementById('groupedCard').innerHTML = `<div class="card"><div class="empty"><div class="empty__icon">🔍</div><div class="empty__title">No companies found</div></div></div>`; return; }
+  if (!secNames.length) { document.getElementById('groupedCard').innerHTML = `<div class="card">${emptyListHtml('grouped')}</div>`; return; }
   // Groups render collapsed by default — only the headers are built here.
   // Each group's rows are rendered lazily on first expand (renderGroupBody),
   // since building HTML for every row in every group up front (all ~20,682
@@ -14608,11 +14635,81 @@ function renderDbResultsBar(shown){
 }
 document.getElementById('dbResultsBackBtn').addEventListener('click', leaveDbResults);
 document.getElementById('dbResultsExportBtn').addEventListener('click', () => { exportResultsOnly = true; openExportFields(); });
+// ── 2 Dec (search.serverFilters, P1–P4, P6, P7): the filter layout ──
+// Row 1: List / Grouped / Map / People and the count. Row 2: text, Stage, Owner, Fit, CAE, 🔍 Search database, Clear all,
+// More filters (N). Tier and Sector move into More filters, which ends with 🔍 Search database and Clear all too. The
+// order is CSS (body.sf-layout); the three boxes that change rows are moved and put back where they were (sfHomes).
+const sfHomes = new Map();
+function sfMove(el, target, before = null){
+  if (!el) return;
+  if (!sfHomes.has(el)) { const home = document.createComment('filter home'); el.before(home); sfHomes.set(el, home); }
+  target.insertBefore(el, before);
+}
+function sfRestore(el){ const home = el && sfHomes.get(el); if (home) { home.after(el); home.remove(); sfHomes.delete(el); } }
+function applyFilterLayout(){
+  const on = serverFiltersOn();
+  const toolbar = document.getElementById('searchInput').parentElement, adv = document.getElementById('advFilters');
+  const tier = document.getElementById('tierFilter'), sector = document.getElementById('sectorFilter');
+  const fit = document.getElementById('fitMin')?.closest('.filter-group'), cae = document.getElementById('caeFilter')?.closest('.filter-group');
+  const btn = document.getElementById('nifSearchBtn'), caeInput = document.getElementById('caeFilter');
+  document.body.classList.toggle('sf-layout', on);
+  if (on) {
+    sfMove(sector, adv, adv.firstChild); sfMove(tier, adv, adv.firstChild); // Tier, then Sector, first in More filters
+    sfMove(cae, toolbar);
+    fit?.classList.add('sf-fit'); cae?.classList.add('sf-cae');
+    btn.textContent = '🔍 Search database'; btn.classList.add('btn--search'); btn.classList.remove('btn--ghost');
+    caeInput.placeholder = 'e.g. 2830';
+  } else {
+    [tier, sector, cae].forEach(sfRestore);
+    fit?.classList.remove('sf-fit'); cae?.classList.remove('sf-cae');
+    if (cae) cae.style.display = '';
+    btn.textContent = '🔍'; btn.classList.add('btn--ghost'); btn.classList.remove('btn--search');
+    caeInput.placeholder = 'e.g. 620';
+  }
+  updateMoreFiltersLabel();
+}
+// "More filters (2) ▾": how many filters inside More filters are set while it is closed (P7).
+function updateMoreFiltersLabel(){
+  const b = document.getElementById('advFilterBtn'), adv = document.getElementById('advFilters');
+  if (!b || !adv) return;
+  if (!serverFiltersOn()) { b.textContent = 'More filters ▾'; return; }
+  const open = adv.classList.contains('open');
+  const n = FILTER_INPUT_IDS.filter(id => { const el = document.getElementById(id); return el && adv.contains(el) && String(el.value || '').trim(); }).length;
+  b.textContent = `More filters${n && !open ? ` (${n})` : ''} ${open ? '▴' : '▾'}`;
+}
+// The empty table says what to do (P5). Switch Off, or everything loaded: as before.
+function emptyListHtml(kind = 'list'){
+  const old = kind === 'grouped'
+    ? `<div class="empty"><div class="empty__icon">🔍</div><div class="empty__title">No companies found</div></div>`
+    : `<div class="empty"><div class="empty__icon">🔍</div><div class="empty__title">No companies found</div><div>Adjust filters or add a company.</div></div>`;
+  if (!serverFiltersOn() || fullyLoaded) return old;
+  const btn = (act, label, cls = 'btn--search') => `<button class="btn btn--sm ${cls}" type="button" data-sf-act="${act}">${label}</button>`;
+  const box = (title, text, actions) => `<div class="empty"><div class="empty__icon">🔍</div><div class="empty__title">${title}</div><div>${text}</div><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">${actions}</div></div>`;
+  const dbr = activeDbResults();
+  if (dbr) return box('No match in the database results', serverFilterSig() !== dbr.sig ? 'The filters changed after the search.' : 'Change the filters, or search again.', btn('search', '🔍 Search again') + btn('back', '✕ Back to list', 'btn--ghost'));
+  const loaded = companies.length.toLocaleString('en'), total = cachedTotalCount ? cachedTotalCount.toLocaleString('en') : '';
+  const steps = serverSearchPlan(currentServerInputs());
+  if (steps.length) return box(`No match among the ${loaded} loaded companies`, `${total ? `The database has ${total}. ` : ''}The search uses the text and the filters above (here: ${esc(steps[0].label)}).`, btn('search', '🔍 Search the whole database'));
+  if (serverFilterSig().replace(/\u0001/g, '')) return box(`No match among the ${loaded} loaded companies`, 'None of these filters can be searched in the database. Add one it can search (CAE, NACE, sector, region, legal form, source, stage, owner) or use Load all.', btn('loadall', '⬇ Load all companies', 'btn--ghost'));
+  return old;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-sf-act]');
+  if (!b) return;
+  if (b.dataset.sfAct === 'search') runDatabaseSearch();
+  else if (b.dataset.sfAct === 'back') leaveDbResults();
+  else if (b.dataset.sfAct === 'loadall') loadAllWithProgress();
+});
+document.getElementById('advSearchBtn').addEventListener('click', () => runDatabaseSearch());
+document.getElementById('clearFiltersTopBtn').addEventListener('click', () => document.getElementById('clearFiltersBtn').click());
+document.getElementById('advFilterBtn').addEventListener('click', () => setTimeout(updateMoreFiltersLabel, 0)); // after its own toggle
 onFeaturesChange(() => {
   if (!serverFiltersOn() && dbResults) { dbResults = null; renderList(); }
   document.getElementById('nifSearchBtn').title = serverFiltersOn() ? 'Search the whole database with this text and the filters' : 'Check the full database for this name or NIF';
   refreshSectorOptions();
+  applyFilterLayout();
 });
+applyFilterLayout();
 
 document.getElementById('loadAllBtn').addEventListener('click', loadAllWithProgress);
 document.getElementById('advFilterBtn').addEventListener('click', () => document.getElementById('advFilters').classList.toggle('open'));
