@@ -53,7 +53,7 @@ const d = X.ctConfig({}).rules.r13;
 ok('rule 13 is off by default, 0 to 10 M€, missing = not contactable', d.on === false && d.minEbitdaM === 0 && d.maxEbitdaM === 10 && d.missing === 'exclude');
 ok('default weights and years = the Fit Score code defaults (35/25/20/12/8 %, 2025, 2024)', X.ctSameWeights(d, X.DEFAULT_FIT) && X.ctWeightsText(d.recencyWeights, d.startingYears) === '35/25/20/12/8 % · 2025, 2024');
 ok('rule 5 defaults unchanged (D8): -3 to 10 M€', X.ctConfig({}).rules.r5.minEbitdaM === -3 && X.ctConfig({}).rules.r5.maxEbitdaM === 10);
-ok('rule 13 is listed right after rule 5', X.CT_RULES.map((r) => r.id).indexOf('r13') === X.CT_RULES.map((r) => r.id).indexOf('r5') + 1);
+ok('rule 13 is listed last (André, checklist C1)', X.CT_RULES[X.CT_RULES.length - 1].id === 'r13');
 const small = co('small', { 2025: 100, 2024: 100 });
 ok('off: never cuts, even a tiny EBITDA', !r13(X.contactableVerdicts([small], X.ctConfig({})), 'small'));
 
@@ -121,6 +121,20 @@ ok('copies the fit\'s weights and years, as a copy (changing the fit later doesn
 ok('same / different from the fit is detected', X.ctSameWeights(cp, { recencyWeights: { Y1: 0.4, Y2: 0.3, Y3: 0.2, Y4: 0.1, Y5: 0 }, startingYears: ['2025'] }) && !X.ctSameWeights(cp, X.DEFAULT_FIT));
 ok('starting years typed in any order → unique, most recent first', X.ctParseYears('2024, 2025,abc, 2025,') .join() === '2025,2024');
 ok('% shown without float noise (7 % → "7")', X.ctWeightsText({ Y1: 0.07, Y2: 0.29, Y3: 0.2, Y4: 0.12, Y5: 0.08 }, ['2025']) === '7/29/20/12/8 % · 2025');
+
+console.log('=== empty minimum / maximum = no limit (rules 5 and 13, checklist C1) ===');
+const big = co('big', { 2025: 50000 }), tiny = co('tiny', { 2025: 500 }), loss = co('loss', { 2025: -5000 });
+const has = (v, id, r) => v.get(id).fails.find((f) => f.id === r);
+const noMax = X.contactableVerdicts([big, tiny], X.ctConfig({ rules: { r5: { maxEbitdaM: null }, r13: { on: true, minEbitdaM: 0.75, maxEbitdaM: null } } }));
+ok('rule 13, no maximum: €50M passes', !has(noMax, 'big', 'r13'));
+ok('rule 13, no maximum: €0.5M is cut, the reason names only the minimum', has(noMax, 'tiny', 'r13')?.text === 'Rule 13: weighted EBITDA €0.5M (2021–2025), at or below €0.75M');
+ok('rule 5, no maximum: €50M passes', !has(noMax, 'big', 'r5'));
+const noMin = X.contactableVerdicts([loss, big], X.ctConfig({ rules: { r5: { minEbitdaM: null, maxEbitdaM: 10 }, r13: { on: true, minEbitdaM: '', maxEbitdaM: 10 } } }));
+ok('no minimum: a €-5M loss passes rules 5 and 13', !has(noMin, 'loss', 'r5') && !has(noMin, 'loss', 'r13'));
+ok('no minimum: €50M is cut, the reason names only the maximum', has(noMin, 'big', 'r5')?.text === 'Rule 5: EBITDA €50M in 2025, at or above €10M' && has(noMin, 'big', 'r13')?.text === 'Rule 13: weighted EBITDA €50M (2021–2025), at or above €10M');
+const none2 = X.contactableVerdicts([big, loss, stale], X.ctConfig({ rules: { r13: { on: true, minEbitdaM: null, maxEbitdaM: null } } }));
+ok('both empty: never cut by the value, missing data still applies', !has(none2, 'big', 'r13') && !has(none2, 'loss', 'r13') && !!has(none2, 'stale', 'r13'));
+ok('both limits set: rule 5 reason worded exactly as before (no "reason changes" on Apply)', has(X.contactableVerdicts([big], X.ctConfig({})), 'big', 'r5')?.text === 'Rule 5: EBITDA €50M in 2025, outside €-3M to €10M');
 
 console.log(fail ? `\n${fail} FAILED` : '\nALL PASSED');
 process.exit(fail ? 1 : 0);

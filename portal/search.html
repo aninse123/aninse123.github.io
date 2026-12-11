@@ -1951,8 +1951,7 @@ const CT_RULES = [
   { id: 'r2',  name: 'Legal form LDA, 1-person LDA or SA',   params: [] },
   { id: 'r3',  name: 'Entity type is Corporate',             params: [] },
   { id: 'r4',  name: 'Revenue (2025, else 2024)',            params: [['maxRevenueM', 'at most €', 'M']] },
-  { id: 'r5',  name: 'EBITDA (2025, else 2024)',             params: [['minEbitdaM', 'between €', 'M'], ['maxEbitdaM', 'and €', 'M']] },
-  { id: 'r13', name: 'Weighted EBITDA',                     params: [['minEbitdaM', 'between €', 'M'], ['maxEbitdaM', 'and €', 'M']], weights: true, hint: 'Recency-weighted average EBITDA over a 5-year window, with this rule’s own weights and starting years (same method as the Fit Score): the window ends at the first starting year with accounts (revenue or EBITDA), else at the last starting year; years without EBITDA drop out and the other weights count more. Companies without Orbis financials use the older 5-year figures, as the Fit Score does. Strictly above the minimum and below the maximum.' },
+  { id: 'r5',  name: 'EBITDA (2025, else 2024)',             params: [['minEbitdaM', 'between €', 'M', true], ['maxEbitdaM', 'and €', 'M', true]] },
   { id: 'r6',  name: 'Employees (2025, else 2024)',          params: [['maxEmployees', 'at most', '']] },
   { id: 'r7',  name: 'No excluded shareholder type',         params: [], hint: 'Cut: state, insurance, private equity, venture capital, foundation/research, hedge fund, "Public". Financial company or pension/nominee/trust shareholders also cut, unless the ultimate owner is a family.' },
   { id: 'r8',  name: 'Ultimate owner type, listing, name',   params: [], hint: 'Cut: owner is PE / VC / state / insurance / foundation / hedge / pension-nominee-trust / bank, or listed (a ticker; "Delisted" is fine), or has a fund-like or non-profit name (names ending in LDA are fine). Never when the owner name has a person title (MR / MRS / MS).' },
@@ -1960,6 +1959,7 @@ const CT_RULES = [
   { id: 'r10', name: 'Shareholders',                         params: [['maxShareholders', 'at most', '']] },
   { id: 'r11', name: 'Not controlled by a foreign company',  params: [['personMaxHoldings', 'keep when a person holds it through at most', 'foreign companies (0 = no exception)'], ['personMaxCompanies', 'and owns at most', 'companies in the CRM'], ['ownerCountryForeign', 'also use the stored countries: a majority corporate shareholder or a company owner outside Portugal', '(1 = yes, 0 = no)']], hint: 'Cut: Orbis says "Controlled subsidiary" and the control chain includes a foreign company (GmbH, SAS, B.V., Inc., Ltd, S.L., S.R.L., A/S… or an Orbis "(HQ)" group) — e.g. Royal Canin via Mars, Incorporated (HQ). Kept: a person (not a "… family", no "(HQ)") holding it through a few foreign holdings, with few companies in the CRM. Order of evidence (2 Nov): 1) with the country option, a current corporate shareholder with more than 50% whose stored country isn\'t PT, then a company ultimate owner whose stored country isn\'t PT; 2) a foreign legal form anywhere in the control chain ("by name"; sees a foreign parent above a Portuguese vehicle). Only controlled subsidiaries (Orbis: a single majority holder). A missing country never cuts.' },
   { id: 'r12', name: 'Not owned by foreign companies together', params: [['minForeignPct', 'cut when current corporate shareholders with a stored country outside Portugal together hold more than', '% (off by default)']], hint: 'For companies where no single holder controls but foreign corporate holders hold the company between them (e.g. two 50% Spanish holders). Shareholders without a stored country and foreign individuals are not counted. Uses the ownership summary (ownForeignPct).' },
+  { id: 'r13', name: 'Weighted EBITDA',                     params: [['minEbitdaM', 'between €', 'M', true], ['maxEbitdaM', 'and €', 'M', true]], weights: true, hint: 'Recency-weighted average EBITDA over a 5-year window, with this rule’s own weights and starting years (same method as the Fit Score): the window ends at the first starting year with accounts (revenue or EBITDA), else at the last starting year; years without EBITDA drop out and the other weights count more. Companies without Orbis financials use the older 5-year figures, as the Fit Score does. Strictly above the minimum and below the maximum.' },
 ];
 const CT_DEFAULTS = {
   rateYear: 2025,
@@ -2001,6 +2001,18 @@ function ctSameWeights(a, b){
 // The "Use the Fit Score values" button: a copy (changing the fit later doesn't change the rule).
 function ctFitCopy(fit){
   return { recencyWeights: Object.fromEntries(CT_YS.map(k => [k, Number(fit.recencyWeights?.[k]) || 0])), startingYears: [...(fit.startingYears || [])].map(String) };
+}
+// Rules 5 and 13 (11 Dec, André's checklist C1): an empty minimum or maximum
+// means no limit on that side. Values in M€, checked strictly against th EUR.
+// With both limits set the reason reads as before ("outside €a M to €b M"),
+// so verdicts already on the companies don't change wording.
+const ctNoLimit = (v) => v == null || v === '';
+function ctBounds(minM, maxM){
+  const lo = ctNoLimit(minM) ? -Infinity : Number(minM) * 1000, hi = ctNoLimit(maxM) ? Infinity : Number(maxM) * 1000;
+  return {
+    ok: (th) => th > lo && th < hi,
+    text: (th) => !ctNoLimit(minM) && !ctNoLimit(maxM) ? `outside €${minM}M to €${maxM}M` : (th <= lo ? `at or below €${minM}M` : `at or above €${maxM}M`),
+  };
 }
 const ctPlainUpper = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
 // Latest of 2025 / 2024 for an Orbis metric (thousand EUR, employees as is).
@@ -2065,15 +2077,8 @@ function contactableVerdicts(list, cfg){
     check('r3', !c.entityType ? { missing: true, missingText: 'Rule 3: no entity type' } : { fail: c.entityType !== 'Corporate', text: `Rule 3: entity type "${c.entityType}"` });
     { const r = ctLatest(c, 'operatingRevenue'), max = Number(R.r4.maxRevenueM) * 1000;
       check('r4', !r ? { missing: true, missingText: 'Rule 4: no revenue for 2025 or 2024' } : { fail: r.v > max, text: `Rule 4: revenue €${ctM(r.v)}M in ${r.year}, above €${R.r4.maxRevenueM}M` }); }
-    { const e = ctLatest(c, 'ebitda'), lo = Number(R.r5.minEbitdaM) * 1000, hi = Number(R.r5.maxEbitdaM) * 1000;
-      check('r5', !e ? { missing: true, missingText: 'Rule 5: no EBITDA for 2025 or 2024' } : { fail: !(e.v > lo && e.v < hi), text: `Rule 5: EBITDA €${ctM(e.v)}M in ${e.year}, outside €${R.r5.minEbitdaM}M to €${R.r5.maxEbitdaM}M` }); }
-    // Rule 13 (11 Dec): weighted EBITDA, shared helper with the Fit Score; only computed when on
-    if (R.r13?.on){
-      const w = weightedEbitda(c, R.r13.recencyWeights, R.r13.startingYears), lo = Number(R.r13.minEbitdaM) * 1000, hi = Number(R.r13.maxEbitdaM) * 1000;
-      const span = w.years ? `${w.years[4]}–${w.years[0]}` : 'older 5-year figures';
-      const th = w.eur == null ? null : w.eur / 1000;
-      check('r13', th == null ? { missing: true, missingText: `Rule 13: no EBITDA ${w.years ? 'in ' + span : 'on file'}` } : { fail: !(th > lo && th < hi), text: `Rule 13: weighted EBITDA €${(Math.round(th / 10) / 100).toLocaleString('en', { maximumFractionDigits: 2 })}M (${span}), outside €${R.r13.minEbitdaM}M to €${R.r13.maxEbitdaM}M` });
-    }
+    { const e = ctLatest(c, 'ebitda'), b = ctBounds(R.r5.minEbitdaM, R.r5.maxEbitdaM);
+      check('r5', !e ? { missing: true, missingText: 'Rule 5: no EBITDA for 2025 or 2024' } : { fail: !b.ok(e.v), text: `Rule 5: EBITDA €${ctM(e.v)}M in ${e.year}, ${b.text(e.v)}` }); }
     { const e = ctLatest(c, 'numberOfEmployees');
       check('r6', !e ? { missing: true, missingText: 'Rule 6: no employee count' } : { fail: e.v > Number(R.r6.maxEmployees), text: `Rule 6: ${e.v.toLocaleString('en')} employees in ${e.year}, above ${R.r6.maxEmployees}` }); }
     { const t = om.shTypes || [];
@@ -2134,6 +2139,13 @@ function contactableVerdicts(list, cfg){
     }
     // Rule 12 (2 Nov, off by default): foreign corporate shareholders together hold more than the threshold
     check('r12', Number(c.ownForeignPct) > Number(R.r12?.minForeignPct ?? 50) ? { fail: true, text: `Rule 12: foreign companies together hold ${c.ownForeignPct}% (${c.ownForeignList || 'foreign shareholders'})` } : null);
+    // Rule 13 (11 Dec; last in the list, André's checklist C1): weighted EBITDA, shared helper with the Fit Score; only computed when on
+    if (R.r13?.on){
+      const w = weightedEbitda(c, R.r13.recencyWeights, R.r13.startingYears), b = ctBounds(R.r13.minEbitdaM, R.r13.maxEbitdaM);
+      const span = w.years ? `${w.years[4]}–${w.years[0]}` : 'older 5-year figures';
+      const th = w.eur == null ? null : w.eur / 1000;
+      check('r13', th == null ? { missing: true, missingText: `Rule 13: no EBITDA ${w.years ? 'in ' + span : 'on file'}` } : { fail: !b.ok(th), text: `Rule 13: weighted EBITDA €${(Math.round(th / 10) / 100).toLocaleString('en', { maximumFractionDigits: 2 })}M (${span}), ${b.text(th)}` });
+    }
     out.set(c.id, { fails });
   }
   return out;
@@ -12442,8 +12454,8 @@ function renderCtRules(){
   const cfg = contactableCfg;
   document.getElementById('ctRuleList').innerHTML = CT_RULES.map(r => {
     const s = cfg.rules[r.id];
-    const params = r.params.map(([k, before, after]) =>
-      `<span style="white-space:nowrap;">${esc(before)} <input type="number" step="any" class="field" data-ct-rule="${r.id}" data-ct-param="${k}" value="${esc(s[k])}" style="width:84px;display:inline-block;padding:2px 6px;"> ${esc(after)}</span>`).join(' ');
+    const params = r.params.map(([k, before, after, optional]) =>
+      `<span style="white-space:nowrap;">${esc(before)} <input type="number" step="any" class="field" data-ct-rule="${r.id}" data-ct-param="${k}"${optional ? ' data-ct-optional="1" placeholder="no limit" title="Leave empty for no limit"' : ''} value="${esc(s[k] ?? '')}" style="width:84px;display:inline-block;padding:2px 6px;"> ${esc(after)}</span>`).join(' ');
     return `<div style="display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:start;padding:8px 0;border-bottom:1px solid var(--border);font-size:0.85rem;">
       <input type="checkbox" data-ct-rule="${r.id}" data-ct-param="on" ${s.on ? 'checked' : ''} aria-label="Rule ${r.id.slice(1)} on" style="margin-top:3px;">
       <div>
@@ -12511,6 +12523,7 @@ function readCtRulesForm(){
     else if (k === 'missing') rules[id].missing = el.value;
     else if (k === 'startingYears'){ const ys = ctParseYears(el.value); if (!ys.length) throw new Error(`Rule ${id.slice(1)}: give at least one starting year (e.g. 2025, 2024).`); rules[id].startingYears = ys; }
     else if (k.startsWith('rw.')){ const n = Number(el.value); if (el.value === '' || !isFinite(n) || n < 0) throw new Error(`Rule ${id.slice(1)}: weight ${k.slice(3)} "${el.value}" must be a number, 0 or more.`); rules[id].recencyWeights[k.slice(3)] = n / 100; }
+    else if (el.value === '' && el.dataset.ctOptional) rules[id][k] = null;   // empty = no limit (rules 5 and 13)
     else { const n = Number(el.value); if (el.value === '' || !isFinite(n)) throw new Error(`Rule ${id.slice(1)}: "${el.value}" is not a number.`); rules[id][k] = n; }
   }
   for (const r of CT_RULES) if (r.weights && !CT_YS.some(k => rules[r.id].recencyWeights[k] > 0)) throw new Error(`Rule ${r.id.slice(1)}: at least one year weight must be above 0.`);
