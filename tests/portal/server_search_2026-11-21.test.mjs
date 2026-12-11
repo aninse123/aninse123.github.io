@@ -186,6 +186,14 @@ e.dbResults = { sig: 'old' }; e.SIG = 'new'; h = e.U.emptyListHtml('grouped');
 ok('database results with 0 after a filter change: Search again and Back to list (Grouped too)', h.includes('No match in the database results') && h.includes('The filters changed after the search.') && h.includes('data-sf-act="search"') && h.includes('data-sf-act="back"'));
 e.dbResults = null; e.fullyLoaded = true; e.INPUTS = { cae: '3230' };
 ok('everything loaded: as before', e.U.emptyListHtml('list').includes('No companies found'));
+// 11 Dec: the list next to the map says the same, in a compact box
+e.fullyLoaded = false; e.dbResults = null; e.INPUTS = { cae: '3230' }; e.SIG = 'x';
+h = e.U.emptyListHtml('map');
+ok('Map list empty: same message and button, compact (no icon, 16px)', h.includes('No match among the 300 loaded companies') && h.includes('data-sf-act="search"') && h.includes('style="padding:16px;"') && !h.includes('empty__icon'));
+e.ON.delete('search.serverFilters');
+ok('Map list empty, switch Off: the old line', e.U.emptyListHtml('map') === '<div class="empty" style="padding:16px;">No companies match the current filters.</div>');
+e.ON.add('search.serverFilters'); e.fullyLoaded = true;
+ok('the Map list uses it and is not drawn again when unchanged', page.includes("const side = document.getElementById('mapSidebar'), html = emptyListHtml('map');") && page.includes("if (side.dataset.emptyHtml !== html || !side.querySelector('.empty'))"));
 ok('layout wiring: Tier and Sector into More filters, CAE into the top row, text on the magnifier, put back with the switch Off',
   page.includes("sfMove(sector, adv, adv.firstChild); sfMove(tier, adv, adv.firstChild);") && page.includes('sfMove(cae, toolbar);') && page.includes("btn.textContent = '🔍 Search database';")
   && page.includes('[tier, sector, cae].forEach(sfRestore);') && page.includes("document.body.classList.toggle('sf-layout', on);"));

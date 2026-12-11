@@ -3906,6 +3906,13 @@ function renderMapSidebarList(base){
   const moreHtml = hidden > 0
     ? `<div class="map-sidebar-more"><button class="btn btn--ghost btn--sm" id="mapSidebarLoadMore">Load more (${hidden} hidden)</button></div>`
     : '';
+  // 11 Dec (search.serverFilters): empty = the same message and buttons as the list, drawn again only when it changes
+  if (!shown.length) {
+    const side = document.getElementById('mapSidebar'), html = emptyListHtml('map');
+    if (side.dataset.emptyHtml !== html || !side.querySelector('.empty')) { side.innerHTML = html; side.dataset.emptyHtml = html; }
+    return;
+  }
+  delete document.getElementById('mapSidebar').dataset.emptyHtml;
   document.getElementById('mapSidebar').innerHTML = (shown.map(c => `
     <label class="map-sidebar-item">
       <input type="checkbox" class="mapSelChk" data-id="${c.id}" ${mapSelection.has(c.id)?'checked':''}>
@@ -14799,12 +14806,14 @@ function updateMoreFiltersLabel(){
 }
 // The empty table says what to do (P5). Switch Off, or everything loaded: as before.
 function emptyListHtml(kind = 'list'){
-  const old = kind === 'grouped'
+  // 11 Dec: kind 'map' = the narrow list next to the map (less padding, no icon)
+  const old = kind === 'map' ? '<div class="empty" style="padding:16px;">No companies match the current filters.</div>'
+    : kind === 'grouped'
     ? `<div class="empty"><div class="empty__icon">🔍</div><div class="empty__title">No companies found</div></div>`
     : `<div class="empty"><div class="empty__icon">🔍</div><div class="empty__title">No companies found</div><div>Adjust filters or add a company.</div></div>`;
   if (!serverFiltersOn() || fullyLoaded) return old;
   const btn = (act, label, cls = 'btn--search') => `<button class="btn btn--sm ${cls}" type="button" data-sf-act="${act}">${label}</button>`;
-  const box = (title, text, actions) => `<div class="empty"><div class="empty__icon">🔍</div><div class="empty__title">${title}</div><div>${text}</div><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">${actions}</div></div>`;
+  const box = (title, text, actions) => `<div class="empty"${kind === 'map' ? ' style="padding:16px;"' : ''}>${kind === 'map' ? '' : '<div class="empty__icon">🔍</div>'}<div class="empty__title">${title}</div><div>${text}</div><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">${actions}</div></div>`;
   const dbr = activeDbResults();
   if (dbr) return box('No match in the database results', serverFilterSig() !== dbr.sig ? 'The filters changed after the search.' : 'Change the filters, or search again.', btn('search', '🔍 Search again') + btn('back', '✕ Back to list', 'btn--ghost'));
   const loaded = companies.length.toLocaleString('en'), total = cachedTotalCount ? cachedTotalCount.toLocaleString('en') : '';
