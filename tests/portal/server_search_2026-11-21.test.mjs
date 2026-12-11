@@ -191,5 +191,11 @@ ok('layout wiring: Tier and Sector into More filters, CAE into the top row, text
   && page.includes('[tier, sector, cae].forEach(sfRestore);') && page.includes("document.body.classList.toggle('sf-layout', on);"));
 ok('second 🔍 and Clear all: in More filters and in the top row; CSS only with body.sf-layout', page.includes('id="advSearchBtn"') && page.includes('id="clearFiltersTopBtn"') && page.includes('body:not(.sf-layout) .sf-only { display: none; }') && page.includes("addEventListener('click', () => document.getElementById('clearFiltersBtn').click())"));
 ok('the list and Grouped use the new empty message', page.includes("${emptyListHtml('list')}") && page.includes("${emptyListHtml('grouped')}"));
+// 11 Dec (staging check): leaving the CAE box redrew the empty table between the press and the release of its button
+ok('an unchanged empty table is not drawn again (the first click on its button counts); rows reset it',
+  page.includes("if (tbody.dataset.emptyRow !== emptyRow || !tbody.querySelector('.empty')) { tbody.innerHTML = emptyRow; tbody.dataset.emptyRow = emptyRow; }")
+  && page.includes("tbody.innerHTML = shown.map(rowHtml).join(''); delete tbody.dataset.emptyRow;")
+  && page.includes("if (card.dataset.emptyHtml !== html || !card.querySelector('.empty'))"));
+ok('the CAE description sits under the box, so the second row stays on one line', page.includes('body.sf-layout .toolbar > .sf-cae .nace-label { position: absolute;'));
 
 if (fail) { console.log(`\n${fail} FAILED`); process.exit(1); } else console.log('\nAll passed');

@@ -116,6 +116,10 @@
     body.sf-layout #advFilterBtn { order: 10; }
     body.sf-layout #nifSearchStatus, body.sf-layout #phoneSearchStatus { order: 11; }
     body.sf-layout #advSearchBtn { margin-left: auto; }
+    /* 11 Dec: the CAE description goes under the box, so the second row stays on one line */
+    body.sf-layout .toolbar { margin-bottom: 24px; }
+    body.sf-layout .toolbar > .sf-cae { position: relative; }
+    body.sf-layout .toolbar > .sf-cae .nace-label { position: absolute; left: 0; top: 100%; margin-top: 3px; white-space: nowrap; font-size: 0.7rem; }
     .db-results-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface, #fff); font-size: 0.82rem; }
     .nace-label { font-size: 0.74rem; color: var(--primary); font-style: italic; }
 
@@ -3670,12 +3674,15 @@ function renderList(){
   renderResultsCount(list.length);
   const tbody = document.getElementById('companyBody');
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="17">${emptyListHtml('list')}</td></tr>`; // 2 Dec: says what to do with the switch on
+    // 2 Dec: says what to do with the switch on. 11 Dec: not drawn again when nothing changed - leaving a filter box
+    // redraws the list, and a redraw between the press and the release ate the first click on its button.
+    const emptyRow = `<tr><td colspan="17">${emptyListHtml('list')}</td></tr>`;
+    if (tbody.dataset.emptyRow !== emptyRow || !tbody.querySelector('.empty')) { tbody.innerHTML = emptyRow; tbody.dataset.emptyRow = emptyRow; }
     showEl('pagination', false);
     return;
   }
   const shown = list.slice(0, visibleCount);
-  tbody.innerHTML = shown.map(rowHtml).join('');
+  tbody.innerHTML = shown.map(rowHtml).join(''); delete tbody.dataset.emptyRow;
   tbody.querySelectorAll('.row-clickable').forEach(r => r.addEventListener('click', () => openDetail(r.dataset.id)));
   updateSelUi();
   if (list.length > visibleCount) {
@@ -3779,7 +3786,12 @@ function renderGrouped(){
   groupedDataCache = groups;
   groupedExpandedFull = new Set();
   const secNames = Object.keys(groups).sort();
-  if (!secNames.length) { document.getElementById('groupedCard').innerHTML = `<div class="card">${emptyListHtml('grouped')}</div>`; return; }
+  if (!secNames.length) { // 11 Dec: same as the list, not drawn again when nothing changed
+    const card = document.getElementById('groupedCard'), html = `<div class="card">${emptyListHtml('grouped')}</div>`;
+    if (card.dataset.emptyHtml !== html || !card.querySelector('.empty')) { card.innerHTML = html; card.dataset.emptyHtml = html; }
+    return;
+  }
+  delete document.getElementById('groupedCard').dataset.emptyHtml;
   // Groups render collapsed by default — only the headers are built here.
   // Each group's rows are rendered lazily on first expand (renderGroupBody),
   // since building HTML for every row in every group up front (all ~20,682
