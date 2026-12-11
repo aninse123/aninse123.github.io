@@ -1089,6 +1089,7 @@
     <div class="form-row">
       <div class="form-group" style="flex:1;"><label>Years to try, most recent first (comma-separated)</label><input type="text" class="field fitWeightInput" id="setStartingYears" placeholder="2025,2024"></div>
     </div>
+    <p class="hint" id="fitR13Line" data-feature="search.contactableRules" style="margin-top:0;"></p>
 
     <div class="fit-dim-heading">Formula</div>
     <pre id="fitFormulaSummary" style="background:var(--bg-alt,#f6f4ef);border:1px solid var(--border);border-radius:8px;padding:12px 14px;font-size:0.76rem;line-height:1.6;white-space:pre-wrap;font-family:ui-monospace,Consolas,monospace;margin:0 0 4px;"></pre>
@@ -1818,8 +1819,9 @@ function getCompany(){ return companies.find(c => c.id === currentCoId); }
 // The old 5-year grid (financials.Y1-Y5, Y1 = most recent), from the original
 // database import. Only a fallback now: computeFields() uses it just for
 // companies with no Orbis financials yet, and it's retired once Orbis covers
-// every company.
-function legacyFinMetrics(f){
+// every company. `rw` = recency weights: the fit's by default; contactable
+// rule 13 passes its own (plan D4: the rule's only fallback is this one).
+function legacyFinMetrics(f, rw = fitCriteria.recencyWeights){
   const m = {};
   const y1 = f.Y1 || {};
   m.computedRevenue = num(y1.revenue) || null;
@@ -1828,7 +1830,6 @@ function legacyFinMetrics(f){
   m.computedEBITDAMargin = (m.computedRevenue && m.computedEBITDA!=null) ? (m.computedEBITDA / m.computedRevenue) : null;
 
   const FY = ['Y1','Y2','Y3','Y4','Y5'];
-  const rw = fitCriteria.recencyWeights;
   const weightedAvg = (getter) => {
     let wsum=0, vsum=0;
     for (const y of FY) { const v = getter(f[y]); if (v!=null) { wsum+=rw[y]; vsum+=rw[y]*v; } }
@@ -1951,6 +1952,7 @@ const CT_RULES = [
   { id: 'r3',  name: 'Entity type is Corporate',             params: [] },
   { id: 'r4',  name: 'Revenue (2025, else 2024)',            params: [['maxRevenueM', 'at most €', 'M']] },
   { id: 'r5',  name: 'EBITDA (2025, else 2024)',             params: [['minEbitdaM', 'between €', 'M'], ['maxEbitdaM', 'and €', 'M']] },
+  { id: 'r13', name: 'Weighted EBITDA',                     params: [['minEbitdaM', 'between €', 'M'], ['maxEbitdaM', 'and €', 'M']], weights: true, hint: 'Recency-weighted average EBITDA over a 5-year window, with this rule’s own weights and starting years (same method as the Fit Score): the window ends at the first starting year with accounts (revenue or EBITDA), else at the last starting year; years without EBITDA drop out and the other weights count more. Companies without Orbis financials use the older 5-year figures, as the Fit Score does. Strictly above the minimum and below the maximum.' },
   { id: 'r6',  name: 'Employees (2025, else 2024)',          params: [['maxEmployees', 'at most', '']] },
   { id: 'r7',  name: 'No excluded shareholder type',         params: [], hint: 'Cut: state, insurance, private equity, venture capital, foundation/research, hedge fund, "Public". Financial company or pension/nominee/trust shareholders also cut, unless the ultimate owner is a family.' },
   { id: 'r8',  name: 'Ultimate owner type, listing, name',   params: [], hint: 'Cut: owner is PE / VC / state / insurance / foundation / hedge / pension-nominee-trust / bank, or listed (a ticker; "Delisted" is fine), or has a fund-like or non-profit name (names ending in LDA are fine). Never when the owner name has a person title (MR / MRS / MS).' },
@@ -1965,6 +1967,8 @@ const CT_DEFAULTS = {
     r1: { on: true, missing: 'keep' }, r2: { on: true, missing: 'keep' }, r3: { on: true, missing: 'keep' },
     r4: { on: true, missing: 'exclude', maxRevenueM: 50 },
     r5: { on: true, missing: 'exclude', minEbitdaM: -3, maxEbitdaM: 10 },
+    // 11 Dec (plan D7): off and neutral for every team; weights and years start as the Fit Score's code defaults
+    r13: { on: false, missing: 'exclude', minEbitdaM: 0, maxEbitdaM: 10, recencyWeights: { Y1: 0.35, Y2: 0.25, Y3: 0.20, Y4: 0.12, Y5: 0.08 }, startingYears: ['2025', '2024'] },
     r6: { on: true, missing: 'keep', maxEmployees: 350 },
     r7: { on: true, missing: 'keep' }, r8: { on: true, missing: 'keep' },
     r9: { on: true, missing: 'keep', ownerMaxEmployees: 1000, ownerMaxRevenueEurM: 200, groupMaxCompanies: 10, groupMaxEmployees: 1000, groupMaxRevenueEurM: 200, foreignFamilyMaxCompanies: 4 },
@@ -1979,6 +1983,24 @@ function ctConfig(stored){
   const out = { rateYear: stored?.rateYear || CT_DEFAULTS.rateYear, eurUsd: { ...CT_EUR_USD, ...(stored?.eurUsd || {}) }, rules: {}, version: stored?.version || 0 };
   for (const id of Object.keys(CT_DEFAULTS.rules)) out.rules[id] = { ...CT_DEFAULTS.rules[id], ...(stored?.rules?.[id] || {}) };
   return out;
+}
+// Rule 13 weights and years (11 Dec, plan D2/D3): shown in %, stored as the
+// Fit Score stores them (fractions, starting years most recent first).
+const CT_YS = ['Y1', 'Y2', 'Y3', 'Y4', 'Y5'];
+const ctPct = (w) => Math.round(Number(w) * 10000) / 100;
+function ctParseYears(text){
+  return [...new Set(String(text || '').split(',').map(s => s.trim()).filter(s => /^\d{4}$/.test(s)))].sort((a, b) => Number(b) - Number(a));
+}
+function ctWeightsText(rw, years){
+  return `${CT_YS.map(k => ctPct(rw?.[k] || 0).toLocaleString('en')).join('/')} % · ${(years || []).join(', ')}`;
+}
+function ctSameWeights(a, b){
+  return CT_YS.every(k => Math.abs((Number(a.recencyWeights?.[k]) || 0) - (Number(b.recencyWeights?.[k]) || 0)) < 1e-9)
+    && JSON.stringify((a.startingYears || []).map(String)) === JSON.stringify((b.startingYears || []).map(String));
+}
+// The "Use the Fit Score values" button: a copy (changing the fit later doesn't change the rule).
+function ctFitCopy(fit){
+  return { recencyWeights: Object.fromEntries(CT_YS.map(k => [k, Number(fit.recencyWeights?.[k]) || 0])), startingYears: [...(fit.startingYears || [])].map(String) };
 }
 const ctPlainUpper = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
 // Latest of 2025 / 2024 for an Orbis metric (thousand EUR, employees as is).
@@ -2045,6 +2067,13 @@ function contactableVerdicts(list, cfg){
       check('r4', !r ? { missing: true, missingText: 'Rule 4: no revenue for 2025 or 2024' } : { fail: r.v > max, text: `Rule 4: revenue €${ctM(r.v)}M in ${r.year}, above €${R.r4.maxRevenueM}M` }); }
     { const e = ctLatest(c, 'ebitda'), lo = Number(R.r5.minEbitdaM) * 1000, hi = Number(R.r5.maxEbitdaM) * 1000;
       check('r5', !e ? { missing: true, missingText: 'Rule 5: no EBITDA for 2025 or 2024' } : { fail: !(e.v > lo && e.v < hi), text: `Rule 5: EBITDA €${ctM(e.v)}M in ${e.year}, outside €${R.r5.minEbitdaM}M to €${R.r5.maxEbitdaM}M` }); }
+    // Rule 13 (11 Dec): weighted EBITDA, shared helper with the Fit Score; only computed when on
+    if (R.r13?.on){
+      const w = weightedEbitda(c, R.r13.recencyWeights, R.r13.startingYears), lo = Number(R.r13.minEbitdaM) * 1000, hi = Number(R.r13.maxEbitdaM) * 1000;
+      const span = w.years ? `${w.years[4]}–${w.years[0]}` : 'older 5-year figures';
+      const th = w.eur == null ? null : w.eur / 1000;
+      check('r13', th == null ? { missing: true, missingText: `Rule 13: no EBITDA ${w.years ? 'in ' + span : 'on file'}` } : { fail: !(th > lo && th < hi), text: `Rule 13: weighted EBITDA €${(Math.round(th / 10) / 100).toLocaleString('en', { maximumFractionDigits: 2 })}M (${span}), outside €${R.r13.minEbitdaM}M to €${R.r13.maxEbitdaM}M` });
+    }
     { const e = ctLatest(c, 'numberOfEmployees');
       check('r6', !e ? { missing: true, missingText: 'Rule 6: no employee count' } : { fail: e.v > Number(R.r6.maxEmployees), text: `Rule 6: ${e.v.toLocaleString('en')} employees in ${e.year}, above ${R.r6.maxEmployees}` }); }
     { const t = om.shTypes || [];
@@ -2113,13 +2142,14 @@ function contactableVerdicts(list, cfg){
 // rules existed (no source) — is left alone; a rules verdict is replaced when
 // the rules now say something else, and cleared when the company now passes.
 function contactablePlan(list, verdicts){
-  const plan = { cut: [], clear: [], update: [], unchanged: 0, manual: 0, firstRule: {} };
+  const plan = { cut: [], clear: [], update: [], unchanged: 0, manual: 0, firstRule: {}, anyRule: {} };
   for (const c of list){
     const v = verdicts.get(c.id); if (!v) continue;
     const src = c.contactableSource || (c.contactable === false || c.contactable === true ? 'manual' : null);
     if (src === 'manual'){ plan.manual++; continue; }
     if (v.fails.length){
       plan.firstRule[v.fails[0].id] = (plan.firstRule[v.fails[0].id] || 0) + 1;
+      for (const id of new Set(v.fails.map(f => f.id))) plan.anyRule[id] = (plan.anyRule[id] || 0) + 1;   // 11 Dec: every rule failed, not only the first
       const failed = v.fails.map(f => f.id), reasons = v.fails.map(f => f.text);
       const same = c.contactable === false && src === 'rules' && JSON.stringify(c.contactableRules?.failed || []) === JSON.stringify(failed)
         && JSON.stringify(c.contactableRules?.reasons || []) === JSON.stringify(reasons);
@@ -2278,49 +2308,66 @@ function fitBreakdown(co){
 function hasOrbisFinData(yearRecord){
   return !!yearRecord && (yearRecord.operatingRevenue != null || yearRecord.ebitda != null);
 }
+// ── Shared by the Fit Score and contactable rule 13 (11 Dec 2026, plan D2) ──
+// One window and one weighted average, so the fit and the rule never drift
+// apart in method; each passes its own weights and starting years.
+// Anchor on the most recent allowed year with real data; if none of the
+// allowed years have data, force the anchor to the oldest allowed year
+// anyway (a deliberate freshness penalty) instead of drifting back to
+// whatever old real year exists -- a company whose latest filed accounts
+// are years stale shouldn't be scored as if that old year were "now".
+// Window = the 5 contiguous calendar years ending at the anchor, always --
+// not "walk backward and stop at the first gap" (the old rule). A year
+// with no data simply contributes null to that Y-slot.
+function finWindowYears(of, startingYears){
+  let anchor = startingYears.find(y => hasOrbisFinData(of[y]));
+  if (!anchor) anchor = startingYears[startingYears.length - 1];
+  const years = [];
+  for (let i = 0; i < 5; i++) years.push(String(Number(anchor) - i));
+  return years;
+}
+// Recency-weighted average over the window (years[0] = Y1, most recent):
+// a year without a value drops out and the other weights renormalise.
+function recencyWeightedAvg(years, getter, recencyWeights){
+  let wsum = 0, vsum = 0;
+  years.forEach((y, i) => { const v = getter(y); if (v != null){ const w = Number(recencyWeights['Y'+(i+1)]) || 0; wsum += w; vsum += w*v; } });
+  return wsum > 0 ? vsum/wsum : null;
+}
+// Weighted EBITDA in EUR, Orbis first and the old Y1-Y5 grid as fallback --
+// the same choice computeFields() makes for the fit (legacyFinMetrics is the
+// fit's own fallback, so retiring it there retires it here too, plan D4).
+function weightedEbitda(co, recencyWeights, startingYears){
+  const of = co.orbisFinancials || {};
+  if (Object.keys(of).some(y => hasOrbisFinData(of[y]))){
+    const years = finWindowYears(of, startingYears);
+    const eur = recencyWeightedAvg(years, y => of[y]?.ebitda == null ? null : Number(of[y].ebitda) * 1000, recencyWeights);
+    return { eur, years, source: 'orbis' };
+  }
+  const lg = legacyFinMetrics(co.financials || {}, recencyWeights);
+  return { eur: lg.computedEBITDAWeighted, years: null, source: lg.computedFinSource ? 'legacy' : null };
+}
+// ── end of the shared EBITDA helpers ──
 function computeOrbisFit(co){
   const of = co.orbisFinancials || {};
   const populatedYears = Object.keys(of).filter(y => hasOrbisFinData(of[y]));
   if (!populatedYears.length) return null;
 
-  // Anchor on the most recent allowed year with real data; if none of the
-  // allowed years have data, force the anchor to the oldest allowed year
-  // anyway (a deliberate freshness penalty) instead of drifting back to
-  // whatever old real year exists -- a company whose latest filed accounts
-  // are years stale shouldn't be scored as if that old year were "now".
-  const startingYears = fitCriteria.startingYears;
-  let anchor = startingYears.find(y => hasOrbisFinData(of[y]));
-  if (!anchor) anchor = startingYears[startingYears.length - 1];
-
-  // Window = the 5 contiguous calendar years ending at the anchor, always --
-  // not "walk backward and stop at the first gap" (the old rule). A year
-  // with no data simply contributes null to that Y-slot: the weighted-
-  // average dimensions (size/margin) below already skip null years, and the
-  // dimensions requiring a complete run (stability, growth sustained,
-  // growth recent) already require every relevant slot to be non-null -- so
-  // a gap anywhere in the window, including at the front (the forced-anchor
-  // case above), still zeros exactly the right dimensions out with no
-  // further special-casing needed.
-  const yearsUsed = [];
-  for (let i = 0; i < 5; i++) yearsUsed.push(String(Number(anchor) - i));
+  // Window and anchor: finWindowYears() above (shared with contactable rule 13).
+  // The weighted-average dimensions (size/margin) skip null years, and the
+  // dimensions requiring a complete run (stability, growth sustained, growth
+  // recent) require every relevant slot to be non-null -- so a gap anywhere in
+  // the window, including at the front (the forced-anchor case), still zeros
+  // exactly the right dimensions out with no further special-casing needed.
+  const yearsUsed = finWindowYears(of, fitCriteria.startingYears);
+  const anchor = yearsUsed[0];
 
   const eur = v => v == null ? null : Number(v) * 1000; // orbisFinancials monetary values are in th EUR
   const rev = y => { const v = of[y]?.operatingRevenue; return (v != null && Number(v) > 0) ? eur(v) : null; };
   const ebd = y => eur(of[y]?.ebitda);
 
   const recencyWeights = fitCriteria.recencyWeights;
-  const weightedAvg = getter => {
-    let wsum = 0, vsum = 0;
-    yearsUsed.forEach((y, i) => { const v = getter(y); if (v != null){ const w = recencyWeights['Y'+(i+1)]; wsum += w; vsum += w*v; } });
-    return wsum > 0 ? vsum/wsum : null;
-  };
-
-  const sizeVal = weightedAvg(ebd);
-  const marginVal = (() => {
-    let wsum = 0, vsum = 0;
-    yearsUsed.forEach((y, i) => { const e = ebd(y), r = rev(y); if (e != null && r != null){ const w = recencyWeights['Y'+(i+1)]; wsum += w; vsum += w*(e/r); } });
-    return wsum > 0 ? vsum/wsum : null;
-  })();
+  const sizeVal = recencyWeightedAvg(yearsUsed, ebd, recencyWeights);
+  const marginVal = recencyWeightedAvg(yearsUsed, y => { const e = ebd(y), r = rev(y); return (e != null && r != null) ? e/r : null; }, recencyWeights);
 
   const r0 = rev(yearsUsed[0]), r2 = rev(yearsUsed[2]), r4 = rev(yearsUsed[4]);
   const growthRecentVal = (r0 != null && rev(yearsUsed[1]) != null && r2 != null)
@@ -12402,6 +12449,7 @@ function renderCtRules(){
       <div>
         <div><strong>${r.id.slice(1)}. ${esc(r.name)}</strong>${params ? ' · ' + params : ''}</div>
         ${r.hint ? `<div class="hint" style="margin:2px 0 0;">${esc(r.hint)}</div>` : ''}
+        ${r.weights ? ctWeightsBlock(r.id, s) : ''}
         <div style="margin-top:4px;">If the data is missing:
           <select class="field" data-ct-rule="${r.id}" data-ct-param="missing" style="width:auto;display:inline-block;padding:2px 6px;">
             <option value="keep"${s.missing === 'keep' ? ' selected' : ''}>passes</option>
@@ -12409,20 +12457,63 @@ function renderCtRules(){
           </select></div>
       </div></div>`;
   }).join('');
+  ctUpdateWeightsLine();
   const ys = Object.keys(cfg.eurUsd).sort().reverse();
   document.getElementById('ctRateYear').innerHTML = ys.map(y => `<option value="${y}"${String(cfg.rateYear) === y ? ' selected' : ''}>${y}</option>`).join('');
   document.getElementById('ctRate').value = cfg.eurUsd[cfg.rateYear];
 }
+// Rule 13 (11 Dec, plan D2/D3): its own year weights (%) and starting years,
+// the "Use the Fit Score values" button and a line comparing with the fit.
+function ctWeightsBlock(id, s){
+  const inp = (k, val, w, extra = '') => `<input ${extra} class="field" data-ct-rule="${id}" data-ct-param="${k}" value="${esc(val)}" style="width:${w}px;display:inline-block;padding:2px 6px;">`;
+  return `<div style="margin-top:4px;">Year weights (%): ${CT_YS.map(k => `<span style="white-space:nowrap;">${k} ${inp('rw.' + k, ctPct(s.recencyWeights?.[k] || 0), 62, 'type="number" step="any" min="0"')}</span>`).join(' ')}
+      <span class="hint" id="ctR13Sum"></span></div>
+    <div style="margin-top:4px;">Starting years, most recent first: ${inp('startingYears', (s.startingYears || []).join(', '), 110, 'type="text"')}
+      <button type="button" class="btn btn--ghost btn--sm" id="ctR13FitBtn" title="Copy the Fit Score Criteria’s year weights and starting years into this rule (then Save)">Use the Fit Score values</button></div>
+    <div class="hint" id="ctR13FitLine" style="margin:2px 0 0;"></div>`;
+}
+function ctReadWeightsForm(){
+  const rw = {};
+  for (const k of CT_YS){ const el = document.querySelector(`[data-ct-rule="r13"][data-ct-param="rw.${k}"]`); rw[k] = el ? Number(el.value) / 100 : 0; }
+  const y = document.querySelector('[data-ct-rule="r13"][data-ct-param="startingYears"]');
+  return { recencyWeights: rw, startingYears: ctParseYears(y?.value) };
+}
+function ctUpdateWeightsLine(){
+  const line = document.getElementById('ctR13FitLine'); if (!line) return;
+  const f = ctReadWeightsForm();
+  const sum = CT_YS.reduce((a, k) => a + (Number(f.recencyWeights[k]) || 0) * 100, 0);
+  document.getElementById('ctR13Sum').textContent = `Total ${Math.round(sum * 100) / 100}% — doesn’t have to be 100; the years with EBITDA are re-weighted.`;
+  line.textContent = ctSameWeights(f, fitCriteria) ? 'Same weights and years as the Fit Score.' : `Fit Score uses ${ctWeightsText(fitCriteria.recencyWeights, fitCriteria.startingYears)}.`;
+}
+// On the Fit Score Criteria side: what rule 13 uses (saved values).
+function renderFitR13Line(){
+  const el = document.getElementById('fitR13Line'); if (!el) return;
+  const r = contactableCfg.rules.r13;
+  el.textContent = ctSameWeights(r, fitCriteria) ? `Contactable rule 13 (weighted EBITDA${r.on ? '' : ', off'}) uses the same weights and years as the Fit Score.`
+    : `Contactable rule 13 (weighted EBITDA${r.on ? '' : ', off'}) uses its own weights: ${ctWeightsText(r.recencyWeights, r.startingYears)}.`;
+}
+document.getElementById('ctRuleList').addEventListener('input', e => { if (e.target.dataset?.ctRule === 'r13') ctUpdateWeightsLine(); });
+document.getElementById('ctRuleList').addEventListener('click', e => {
+  if (e.target.id !== 'ctR13FitBtn') return;
+  const f = ctFitCopy(fitCriteria);
+  for (const k of CT_YS){ const el = document.querySelector(`[data-ct-rule="r13"][data-ct-param="rw.${k}"]`); if (el) el.value = ctPct(f.recencyWeights[k]); }
+  const y = document.querySelector('[data-ct-rule="r13"][data-ct-param="startingYears"]'); if (y) y.value = f.startingYears.join(', ');
+  ctUpdateWeightsLine();
+  document.getElementById('ctRulesNote').textContent = 'Fit Score weights and years copied into rule 13 — not saved yet.';
+});
 document.getElementById('ctRateYear').addEventListener('change', e => { document.getElementById('ctRate').value = contactableCfg.eurUsd[e.target.value] ?? ''; });
 function readCtRulesForm(){
   const rules = {};
-  for (const r of CT_RULES) rules[r.id] = { ...contactableCfg.rules[r.id] };
+  for (const r of CT_RULES) rules[r.id] = { ...contactableCfg.rules[r.id], ...(r.weights ? { recencyWeights: { ...contactableCfg.rules[r.id].recencyWeights } } : {}) };
   for (const el of document.querySelectorAll('[data-ct-rule]')){
     const id = el.dataset.ctRule, k = el.dataset.ctParam;
     if (k === 'on') rules[id].on = el.checked;
     else if (k === 'missing') rules[id].missing = el.value;
+    else if (k === 'startingYears'){ const ys = ctParseYears(el.value); if (!ys.length) throw new Error(`Rule ${id.slice(1)}: give at least one starting year (e.g. 2025, 2024).`); rules[id].startingYears = ys; }
+    else if (k.startsWith('rw.')){ const n = Number(el.value); if (el.value === '' || !isFinite(n) || n < 0) throw new Error(`Rule ${id.slice(1)}: weight ${k.slice(3)} "${el.value}" must be a number, 0 or more.`); rules[id].recencyWeights[k.slice(3)] = n / 100; }
     else { const n = Number(el.value); if (el.value === '' || !isFinite(n)) throw new Error(`Rule ${id.slice(1)}: "${el.value}" is not a number.`); rules[id][k] = n; }
   }
+  for (const r of CT_RULES) if (r.weights && !CT_YS.some(k => rules[r.id].recencyWeights[k] > 0)) throw new Error(`Rule ${r.id.slice(1)}: at least one year weight must be above 0.`);
   const rateYear = Number(document.getElementById('ctRateYear').value), rate = Number(document.getElementById('ctRate').value);
   if (!(rate > 0)) throw new Error('The EUR → USD rate must be a positive number.');
   return { rules, rateYear, eurUsd: { ...contactableCfg.eurUsd, [rateYear]: rate } };
@@ -12435,6 +12526,7 @@ document.getElementById('saveCtRulesBtn').addEventListener('click', async () => 
     const version = (contactableCfg.version || 0) + 1;
     await setDoc(doc(db, 'searchConfig', 'contactableRules'), { ...f, version, updatedAt: serverTimestamp(), updatedBy: auth.currentUser?.email || null });
     contactableCfg = ctConfig({ ...f, version });
+    renderFitR13Line();
     note.textContent = `Saved (version ${version}). Nothing on the companies changes until you Run rules and Apply.`;
   } catch (e) { note.textContent = 'Could not save: ' + (e.message || e); }
   finally { btn.disabled = false; }
@@ -12460,7 +12552,7 @@ document.getElementById('ctRunBtn').addEventListener('click', async () => {
   ctPlan = plan;
   const n = (x) => x.toLocaleString('en');
   const writes = plan.cut.length + plan.update.length + plan.clear.length;
-  const ruleRows = CT_RULES.map(r => `<tr><td>${r.id.slice(1)}. ${esc(r.name)}${contactableCfg.rules[r.id].on ? '' : ' <span class="badge badge-grey">off</span>'}</td><td style="text-align:right;">${n(plan.firstRule[r.id] || 0)}</td></tr>`).join('');
+  const ruleRows = CT_RULES.map(r => `<tr><td>${r.id.slice(1)}. ${esc(r.name)}${contactableCfg.rules[r.id].on ? '' : ' <span class="badge badge-grey">off</span>'}</td><td style="text-align:right;">${n(plan.firstRule[r.id] || 0)}</td><td style="text-align:right;">${n(plan.anyRule[r.id] || 0)}</td></tr>`).join('');
   const sample = [...plan.cut, ...plan.update].slice(0, 60).map(x => `<tr><td>${esc(x.c.name)}</td><td>${x.reasons.map(esc).join('<br>')}</td></tr>`).join('');
   body.innerHTML = `
     <p>Saved rules, version ${contactableCfg.version || 'default (never saved)'} · ${n(companies.length)} companies checked. Nothing is saved until you click <strong>Apply</strong>.</p>
@@ -12471,8 +12563,8 @@ document.getElementById('ctRunBtn').addEventListener('click', async () => {
       <tr><td>No change</td><td style="text-align:right;">${n(plan.unchanged)}</td></tr>
       <tr><td>Decided by hand — left alone</td><td style="text-align:right;">${n(plan.manual)}</td></tr>
     </tbody></table>
-    <div class="modal-section-title" style="margin-top:0;">Not contactable, by the first rule they fail</div>
-    <table class="preview-table" style="margin-bottom:12px;"><tbody>${ruleRows}</tbody></table>
+    <div class="modal-section-title" style="margin-top:0;">Not contactable, by rule</div>
+    <table class="preview-table" style="margin-bottom:12px;"><thead><tr><th>Rule</th><th style="text-align:right;">First rule they fail</th><th style="text-align:right;">Fail this rule (any)</th></tr></thead><tbody>${ruleRows}</tbody></table>
     ${sample ? `<div class="modal-section-title" style="margin-top:0;">Examples (first ${Math.min(60, plan.cut.length + plan.update.length)})</div>
     <div style="max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius);"><table class="preview-table"><thead><tr><th>Company</th><th>Reason</th></tr></thead><tbody>${sample}</tbody></table></div>` : ''}`;
   applyBtn.disabled = writes === 0;
@@ -12988,7 +13080,7 @@ async function saveDeal(){
 // ── Settings ─────────────────────────────────────────────────────────────────
 function openSettings(){
   tierRulesDraft = tierRulesStored.map(r => ({ ...r })); renderTierRules(); document.getElementById('tierRulesNote').textContent = '';
-  renderCtRules(); document.getElementById('ctRulesNote').textContent = '';
+  renderCtRules(); renderFitR13Line(); document.getElementById('ctRulesNote').textContent = '';
   document.getElementById('setSizeFloor').value = fitCriteria.sizeFloor;
   document.getElementById('setSizeCeiling').value = fitCriteria.sizeCeiling;
   document.getElementById('setMarginTarget').value = fitCriteria.marginTarget;
@@ -13102,6 +13194,7 @@ async function addBroker(){
 }
 async function saveSettings(){
   fitCriteria = { ...fitCriteria, ...readFitCriteriaFromForm() };
+  ctUpdateWeightsLine(); renderFitR13Line(); // rule 13 compares with the fit's saved values
   const btn = document.getElementById('settingsSaveBtn'); btn.disabled=true; btn.innerHTML='<span class="spin-sm"></span>Saving…';
   try {
     await setDoc(doc(db,'searchConfig','fitCriteria'), fitCriteria);
@@ -13113,6 +13206,7 @@ async function recalcAll(){
   const btn = document.getElementById('recalcBtn'); btn.disabled=true; btn.innerHTML='<span class="spin-sm" style="border-top-color:var(--primary);"></span>Recalculating…';
   // First save current criteria
   fitCriteria = { ...fitCriteria, ...readFitCriteriaFromForm() };
+  ctUpdateWeightsLine(); renderFitR13Line(); // rule 13 compares with the fit's saved values
   await setDoc(doc(db,'searchConfig','fitCriteria'), fitCriteria);
   // "Recalculate all" must mean all, not just the bounded default window.
   await loadCompaniesWithProgress(p => {

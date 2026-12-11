@@ -35,7 +35,7 @@ const src = [
   liftConst('DEFAULT_FIT'), // now carries .weights/.recencyWeights/.startingYears itself (2026-09-13)
   'let fitCriteria = { ...DEFAULT_FIT };',
   liftFn('ramp'), liftFn('trapezoid'), liftFn('foundedYear'), liftFn('fitAge'), liftFn('legalFormOf'),
-  liftFn('hasOrbisFinData'), liftFn('computeOrbisFit'), liftFn('calcFit'),
+  liftFn('hasOrbisFinData'), liftFn('finWindowYears'), liftFn('recencyWeightedAvg'), liftFn('computeOrbisFit'), liftFn('calcFit'), // finWindowYears/recencyWeightedAvg: shared with contactable rule 13 (11 Dec)
   liftFn('legacyFinMetrics'), liftFn('orbisFinMetrics'),
   'const tierRules = [];', liftFn('ownTier'), liftFn('tierOf'), // T6: computeFields sets targetTier
   // computeFields minus its postcode geocoding tail (needs window lookup tables)
