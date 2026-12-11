@@ -197,5 +197,20 @@ ok('an unchanged empty table is not drawn again (the first click on its button c
   && page.includes("tbody.innerHTML = shown.map(rowHtml).join(''); delete tbody.dataset.emptyRow;")
   && page.includes("if (card.dataset.emptyHtml !== html || !card.querySelector('.empty'))"));
 ok('the CAE description sits under the box, so the second row stays on one line', page.includes('body.sf-layout .toolbar > .sf-cae .nace-label { position: absolute;'));
+// 11 Dec (hub follow-up): after Load all the results are the loaded companies, so the count says "loaded"
+{
+  const rc = {
+    console, isNaN, Number, String,
+    isOn: (k) => k === 'search.serverFilters', fullyLoaded: true, cachedTotalCount: 39064, companies: new Array(39064),
+    serverFilterSig: () => 's', dbResults: { ids: new Set(Array.from({ length: 39064 }, (_, i) => i)), sig: 's', local: true },
+    out: { textContent: '' }, document: { getElementById: (id) => (id === 'resultsCount' ? rc.out : { value: '' }) },
+  };
+  vm.createContext(rc);
+  vm.runInContext(grab('function renderResultsCount(') + '\nglobalThis.R = renderResultsCount;', rc);
+  rc.R(25);
+  const afterLoadAll = rc.out.textContent;
+  rc.dbResults = { ids: new Set([1, 2, 3]), sig: 's', local: false }; rc.R(3);
+  ok('the count: "25 of 39,064 loaded" after Load all, "3 of 3 database results" after a database search', afterLoadAll === '25 of 39,064 loaded' && rc.out.textContent === '3 of 3 database results');
+}
 
 if (fail) { console.log(`\n${fail} FAILED`); process.exit(1); } else console.log('\nAll passed');

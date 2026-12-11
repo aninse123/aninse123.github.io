@@ -3514,7 +3514,8 @@ function renderResultsCount(n){
     const dbr = dbResults;
     if (dbr) {
       const changed = serverFilterSig() !== dbr.sig ? ' · Filters changed · 🔍 to refresh' : '';
-      document.getElementById('resultsCount').textContent = `${n.toLocaleString('en')} of ${dbr.ids.size.toLocaleString('en')} database results${changed}${seHint}`;
+      // 11 Dec: after Load all, 🔍 searches what is loaded (dbr.local), so the count says "loaded", not "database results"
+      document.getElementById('resultsCount').textContent = `${n.toLocaleString('en')} of ${dbr.ids.size.toLocaleString('en')} ${dbr.local ? 'loaded' : 'database results'}${changed}${seHint}`;
       return;
     }
     const scope = fullyLoaded ? '' : ` · Filtering the ${companies.length.toLocaleString('en')} loaded companies · 🔍 searches the whole database`;
