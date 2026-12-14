@@ -5272,16 +5272,16 @@ Optional note for them:`, '');
           const liveG = g.filter(x => LIVE_ENROL.includes(x.status));
           const sorted = [...liveG].sort((a, b) => (tsMs(a.nextActionAt) || Infinity) - (tsMs(b.nextActionAt) || Infinity));
           const top = g.find(x => x.status === r.status) || root, nextE = sorted[0] || top;
-          const stoppedN = g.filter(x => x.status === 'stopped').length, bouncedN = g.filter(x => x.status === 'stopped' && /bounce|can't receive/i.test(x.stopReason || '')).length;
+          const stoppedN = g.filter(x => x.status === 'stopped').length, bouncedN = g.filter(x => x.status === 'stopped' && /bounce|can't receive/i.test(x.stopReason || '')).length, wrongN = g.filter(isWrongEnrol).length; // 14 Dec: wrong addresses apart from bounced
           const open = n > 1 && (audToggle.has(key) ? audToggle.get(key) : audAll !== null ? audAll : g.some(x => x.status === 'stopped' || x.lastError));
-          const parts = n > 1 ? [liveG.length ? `${liveG.length} in sequence` : '', g.filter(x => x.status === 'replied').length ? `${g.filter(x => x.status === 'replied').length} replied` : '', bouncedN ? `${bouncedN} bounced` : '', stoppedN - bouncedN > 0 ? `${stoppedN - bouncedN} stopped` : ''].filter(Boolean).join(' · ') : '';
+          const parts = n > 1 ? [liveG.length ? `${liveG.length} in sequence` : '', g.filter(x => x.status === 'replied').length ? `${g.filter(x => x.status === 'replied').length} replied` : '', bouncedN ? `${bouncedN} bounced` : '', wrongN ? `${wrongN} wrong address` : '', stoppedN - bouncedN - wrongN > 0 ? `${stoppedN - bouncedN - wrongN} stopped` : ''].filter(Boolean).join(' · ') : '';
           const live = liveG.length > 0, allPaused = live && liveG.every(x => x.status === 'paused');
-          const btns = !live ? (r.status === 'replied' && root.companyId && isOn('outreach.multiRecipient') ? `<button class="btn btn--ghost btn--sm" data-eop="restart" data-perm="out.campaigns" data-eid="${esc(top.id)}" title="A reply stopped this company. Bring it back at the step it was on.">Restart company…</button>` : canRetryAddress(c, g) ? retryBtn(root) : '') : [
+          const btns = (canMarkWrong(c, g) ? wrongBtn(root) + ' ' : '') + (canRightAddress(c, g) ? rightBtn(root) + ' ' : '') + (!live ? (r.status === 'replied' && root.companyId && isOn('outreach.multiRecipient') ? `<button class="btn btn--ghost btn--sm" data-eop="restart" data-perm="out.campaigns" data-eid="${esc(top.id)}" title="A reply stopped this company. Bring it back at the step it was on.">Restart company…</button>` : canRetryAddress(c, g) ? retryBtn(root) : '') : [
             canChooseRecipients(root, liveG) ? `<button class="btn btn--ghost btn--sm" data-eop="recipients" data-perm="out.campaigns" data-eid="${esc(root.id)}" title="Choose which addresses this company is written to, and in what order">Addresses…</button>` : '',
             `<button class="btn btn--ghost btn--sm" data-coop="${allPaused ? 'resume' : 'pause'}" data-ckey="${esc(key)}" data-perm="out.campaigns">${allPaused ? 'Resume' : 'Pause'}</button>`,
             `<button class="btn btn--ghost btn--sm" data-coop="move" data-ckey="${esc(key)}" data-perm="out.campaigns">Move…</button>`,
             `<button class="btn btn--danger btn--sm" data-coop="remove" data-ckey="${esc(key)}" data-perm="out.campaigns">Remove</button>`,
-          ].join(' ');
+          ].join(' '));
           const left = r.status === 'completed' && /^Left out by the campaign's paths/.test(r.stopReason || '');
           const pathTxt = left ? 'Left out' : (r.status === 'pending' ? root.plannedPathName : root.pathName) || '—';
           const head = `<tr>
@@ -5298,7 +5298,7 @@ Optional note for them:`, '');
           const subs = g.map(x => {
             const lv = LIVE_ENROL.includes(x.status), nt = x.lastError || x.stopReason || '';
             return `<tr style="background:var(--surface-alt,rgba(0,0,0,0.02));">
-              <td style="padding-left:28px;font-size:0.8rem;">↳ ${lineOf(x)}${x.fallbackFrom ? ` <span class="hint">· next address after ${esc(x.fallbackFrom)} bounced</span>` : ''}</td>
+              <td style="padding-left:28px;font-size:0.8rem;">↳ ${lineOf(x)}${x.fallbackFrom ? ` <span class="hint">· next address after ${esc(x.fallbackFrom)} bounced</span>` : ''}${x.wrongFrom ? ` <span class="hint">· right address after ${esc(x.wrongFrom)} was wrong</span>` : ''}</td>
               <td>${pill(ENROL_PILL, x.status)}</td>
               ${pathsView ? '<td></td>' : ''}
               <td style="font-size:0.78rem;">${x.status === 'pending' ? 'Not started' : stepLabelIn(x, stepsFor(c, x))}</td>
@@ -5336,8 +5336,8 @@ Optional note for them:`, '');
                 `<button class="btn btn--danger btn--sm" data-eop="remove" data-perm="out.campaigns" data-eid="${esc(e.id)}">Remove</button>`,
               ].join(' ');
               return `<tr>
-                <td>${e.personEmail ? `<b>${esc(e.personName || e.personEmail)}</b>${e.org ? ` <span class="hint">· ${esc(e.org)}</span>` : ''}<div class="hint">${esc(e.personEmail)}${(e.refs || []).length ? ' · ' + e.refs.map(r => ({ crm: 'Investor CRM', network: 'Network', portal: 'Portal', broker: 'Brokers' }[r.source] || r.source)).join(', ') : ''}</div>` : `<a href="/portal/search.html?company=${encodeURIComponent(e.companyId)}" style="color:var(--primary);">${esc(e.companyName || e.companyId)}</a><div class="hint">${e.trackOf ? (e.fallbackFrom ? `↳ next address after ${esc(e.fallbackFrom)} bounced · ` : '↳ extra address · ') : ''}${(tracksOf.get(e.id) || []).length ? `<b>${(tracksOf.get(e.id) || []).length + 1} addresses</b> (${[(tracksOf.get(e.id) || []).filter(t => t.status === 'replied').length + (e.status === 'replied' ? 1 : 0) + ' replied', [e, ...tracksOf.get(e.id)].filter(t => LIVE_ENROL.includes(t.status)).length + ' in sequence', [e, ...tracksOf.get(e.id)].filter(t => t.status === 'stopped' && /bounce/i.test(t.stopReason || '')).length + ' bounced'].join(', ')}) · ` : ''}${e.recipient ? `${esc(e.recipient.name || '')} ${esc(e.recipient.email)}` : esc(e.contactEmail || 'no email')}</div>`}</td>
-                ${c.audienceType === 'people' ? '' : `<td style="font-size:0.78rem;">${goesTo(e, c)}${canChooseRecipients(e) ? ` <button class="btn btn--ghost btn--sm" data-eop="recipients" data-perm="out.campaigns" data-eid="${esc(e.id)}" title="Choose which addresses this company is written to, and in what order">Choose…</button>` : ''}</td>`}
+                <td>${e.personEmail ? `<b>${esc(e.personName || e.personEmail)}</b>${e.org ? ` <span class="hint">· ${esc(e.org)}</span>` : ''}<div class="hint">${esc(e.personEmail)}${(e.refs || []).length ? ' · ' + e.refs.map(r => ({ crm: 'Investor CRM', network: 'Network', portal: 'Portal', broker: 'Brokers' }[r.source] || r.source)).join(', ') : ''}</div>` : `<a href="/portal/search.html?company=${encodeURIComponent(e.companyId)}" style="color:var(--primary);">${esc(e.companyName || e.companyId)}</a><div class="hint">${e.trackOf ? (e.fallbackFrom ? `↳ next address after ${esc(e.fallbackFrom)} bounced · ` : e.wrongFrom ? `↳ right address after ${esc(e.wrongFrom)} was wrong · ` : '↳ extra address · ') : ''}${(tracksOf.get(e.id) || []).length ? `<b>${(tracksOf.get(e.id) || []).length + 1} addresses</b> (${[(tracksOf.get(e.id) || []).filter(t => t.status === 'replied').length + (e.status === 'replied' ? 1 : 0) + ' replied', [e, ...tracksOf.get(e.id)].filter(t => LIVE_ENROL.includes(t.status)).length + ' in sequence', [e, ...tracksOf.get(e.id)].filter(t => t.status === 'stopped' && /bounce/i.test(t.stopReason || '')).length + ' bounced', ...([e, ...tracksOf.get(e.id)].some(isWrongEnrol) ? [[e, ...tracksOf.get(e.id)].filter(isWrongEnrol).length + ' wrong address'] : [])].join(', ')}) · ` : ''}${e.recipient ? `${esc(e.recipient.name || '')} ${esc(e.recipient.email)}` : esc(e.contactEmail || 'no email')}</div>`}</td>
+                ${c.audienceType === 'people' ? '' : `<td style="font-size:0.78rem;">${goesTo(e, c)}${canChooseRecipients(e) ? ` <button class="btn btn--ghost btn--sm" data-eop="recipients" data-perm="out.campaigns" data-eid="${esc(e.id)}" title="Choose which addresses this company is written to, and in what order">Choose…</button>` : ''}${!e.trackOf && canMarkWrong(c, [e, ...(tracksOf.get(e.id) || [])]) ? ' ' + wrongBtn(e) : ''}${!e.trackOf && canRightAddress(c, [e, ...(tracksOf.get(e.id) || [])]) ? ' ' + rightBtn(e) : ''}</td>`}
                 <td>${e.status === 'completed' && /^Left out by the campaign's paths/.test(e.stopReason || '') ? '<span class="pill">Left out (paths)</span>' : pill(ENROL_PILL, e.status)}</td>
                 <td style="font-size:0.8rem;">${stepLabel(e, c)}</td>
                 <td style="font-size:0.78rem;">${next}</td>
@@ -5377,6 +5377,8 @@ Optional note for them:`, '');
         if (op === 'move') { openMoveCompany(e); return; }
         if (op === 'recipients') { openChooseRecipients(e); return; }
         if (op === 'retry') { openRetryAddress(e); return; }
+        if (op === 'wrong') { openWrongAddress(e); return; }
+        if (op === 'right') { openRightAddress(e); return; }
         if (op === 'path') { openChangePath(e); return; }
         if (op === 'restart') {
           if (!confirm(`${e.companyName || 'This company'} was stopped by a reply (${e.stopReason || 'replied'}). Restart it at the step it was on, from the next working day?`)) return;
@@ -5493,7 +5495,7 @@ Optional note for them:`, '');
       try { r = (await callCampaign({ action: 'recipientsFor', enrolmentId: e.id })).data; } catch (err) { toast(errText(err)); return; }
       const g = curEnrols.filter(x => x.companyId === e.companyId);
       const used = new Set(g.flatMap(x => [x.recipient?.email, x.contactEmail, ...(x.recipientTried || [])]).filter(Boolean).map(x => String(x).toLowerCase()));
-      const why = (x) => used.has(x.email) ? 'already written to in this campaign' : x.trust === 'bounced' ? 'bounced' : x.blocked ? 'not verified (this campaign does not use not-verified addresses)' : '';
+      const why = (x) => used.has(x.email) ? 'already written to in this campaign' : x.trust === 'bounced' ? 'bounced' : x.trust === 'wrong' ? 'marked as a wrong address' : x.blocked ? 'not verified (this campaign does not use not-verified addresses)' : '';
       const list = [...r.list.filter(x => !why(x)), ...r.list.filter(x => why(x))];
       const KIND = { company: 'company address', contact: 'contact', person: 'person' };
       const bouncedTo = g.filter(x => x.status === 'stopped' && BOUNCED_RE.test(x.stopReason || '')).map(x => x.recipient?.email || x.contactEmail).filter(Boolean);
@@ -5523,6 +5525,90 @@ Optional note for them:`, '');
         const t = ev.target.closest('[data-ra],[data-raprev]'); if (!t) return;
         if (t.dataset.ra !== undefined) { pick = list[+t.dataset.ra].email; return; }
         const x = list[+t.dataset.raprev]; t.disabled = true;
+        try { previews[x.email] = (await callCampaign({ action: 'previewRecipient', enrolmentId: e.id, email: x.email })).data; } catch (err) { previews[x.email] = { ok: false, error: errText(err) }; }
+        draw();
+      };
+    }
+
+    // 14 Dec (switch outreach.wrongAddress, plan "Wrong address plan"): an address that got email 1 was wrong. "Wrong address…" stops
+    // it with that reason (not a bounce), labels it Wrong on the contact and closes its conversation; then "Send email 1 to…" offers the
+    // company's usable addresses not written to yet: email 1 goes to the one chosen as a draft in To approve, at once, while the other
+    // addresses carry on. Test: test campaigns only. g = the company's enrolments in this campaign.
+    const WRONG_RE = /^Wrong address/;
+    const isWrongEnrol = (x) => x.status === 'stopped' && WRONG_RE.test(x.stopReason || '');
+    const wrongOn = (c) => isOn('outreach.wrongAddress') && !!c && (stateOf(currentFlags(), 'outreach.wrongAddress') === 'on' || !!c.isTest);
+    const gotEmail1 = (x) => !!(x.threadId || x.currentStep > 0);
+    const wrongCandidates = (g) => g.filter(x => gotEmail1(x) && (x.recipient?.email || x.contactEmail) && !isWrongEnrol(x) && x.status !== 'replied' && x.status !== 'moved' && !(x.status === 'stopped' && BOUNCED_RE.test(x.stopReason || '')));
+    function canMarkWrong(c, g) {
+      return wrongOn(c) && c.audienceType !== 'people' && ['active', 'paused'].includes(c.status) && g.length > 0 && !!g[0].companyId && !g.some(x => x.status === 'replied') && wrongCandidates(g).length > 0;
+    }
+    // After a Skip: the right address can still be chosen later, while nothing of the company replied
+    function canRightAddress(c, g) { return wrongOn(c) && c.audienceType !== 'people' && ['active', 'paused'].includes(c.status) && g.some(isWrongEnrol) && !g.some(x => x.status === 'replied') && !g.some(x => x.wrongFrom && LIVE_ENROL.includes(x.status)); }
+    const wrongBtn = (e) => `<button class="btn btn--ghost btn--sm" data-eop="wrong" data-perm="out.campaigns" data-eid="${esc(e.id)}" title="An address that got email 1 was wrong (the person is not there, or it reached someone else). Stop it without counting a bounce, then choose the right address.">Wrong address…</button>`;
+    const rightBtn = (e) => `<button class="btn btn--ghost btn--sm" data-eop="right" data-perm="out.campaigns" data-eid="${esc(e.id)}" title="An address of this company was marked wrong. Send email 1 to another of its addresses, as a draft in To approve.">Send email 1 to…</button>`;
+    const WRONG_REFUSED = { not_written_to: 'That address has not had email 1 in this campaign.', replied: 'They replied: a replied address cannot be marked wrong.', already_marked: 'That address is already marked wrong.', bounced: 'That address bounced; it is already stopped as a bounce.', not_markable: 'That address cannot be marked wrong.', address_required: 'Choose an address.', not_found: 'Not found. Refresh the list.',
+      not_wrong: 'No address of this company is marked wrong in this campaign.', campaign_not_running: 'The campaign is not running.', do_not_contact: 'The company is marked do not contact.', unsubscribed: 'They unsubscribed.', other_campaign: 'The company is now in another campaign.', unknown_address: "That address is not one of the company's.", wrong_address: 'That address is marked as a wrong address.', bounced_address: 'That address has bounced.', blocked_address: 'That address is not verified and this campaign does not use not-verified addresses.', already_used: 'That address was already written to in this campaign.', suppressed: 'That address is on the do-not-email list.' };
+    const KIND_LABEL = { company: 'company address', contact: 'contact', person: 'person' };
+    function openWrongAddress(e) {
+      const g = curEnrols.filter(x => x.companyId === e.companyId);
+      const cands = wrongCandidates(g);
+      let pick = cands.length === 1 ? (cands[0].recipient?.email || cands[0].contactEmail) : null;
+      const line = (x) => { const em = x.recipient?.email || x.contactEmail; return `<label style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--border);">
+          <input type="radio" name="waPick" value="${esc(em)}"${pick === em ? ' checked' : ''}>
+          <span><b>${esc(x.recipient?.name || em)}</b> <span class="hint">· ${esc(KIND_LABEL[x.recipient?.kind] || '')}</span>${x.recipient?.name ? `<div class="hint">${esc(em)}</div>` : ''}<div class="hint">${esc(ENROL_PILL[x.status]?.[0] || x.status)}${LIVE_ENROL.includes(x.status) ? ' · its draft or open task is cancelled' : x.stopReason ? ' · ' + esc(x.stopReason) : ''}</div></span></label>`; };
+      openModal(`Wrong address — ${e.companyName || 'company'}`, `<p class="hint">Which address was wrong? It stops with "Wrong address" (not counted as a bounce), gets the Wrong label on the contact, so no campaign writes to it again, and its conversation is closed. The company's other addresses carry on.</p>
+        <div>${cands.map(line).join('')}</div>
+        <div class="field" style="margin-top:10px;"><label for="waNote">Note <span class="hint">(optional)</span></label><input type="text" id="waNote" maxlength="200" placeholder="e.g. the person left; new address in the contacts"></div>`, async () => {
+        if (!pick) { modalError('Choose the address that was wrong.'); return false; }
+        const res = (await callCampaign({ action: 'markWrongAddress', enrolmentId: e.id, email: pick, note: $('waNote').value })).data;
+        if (!res.ok) { modalError(WRONG_REFUSED[res.reason] || 'Not possible.'); return false; }
+        toast(`${res.email} marked as a wrong address.`);
+        setTimeout(() => openRightAddress(e, res), 0); // the same window goes on: Send email 1 to…
+        return true;
+      }, 'Confirm');
+      $('modalBody').onchange = (ev) => { if (ev.target.name === 'waPick') pick = ev.target.value; };
+    }
+    // Send email 1 to… (right after Confirm, with the options the server sent back; or later from the button, with recipientsFor)
+    async function openRightAddress(e, marked = null) {
+      let options = marked?.options || null;
+      if (!options) {
+        try {
+          const r = (await callCampaign({ action: 'recipientsFor', enrolmentId: e.id })).data;
+          const g = curEnrols.filter(x => x.companyId === e.companyId);
+          const used = new Set(g.flatMap(x => [x.recipient?.email, x.contactEmail, ...(x.recipientTried || [])]).filter(Boolean).map(x => String(x).toLowerCase()));
+          options = r.list.filter(x => !x.blocked && x.trust !== 'bounced' && x.trust !== 'wrong' && !used.has(x.email));
+        } catch (err) { toast(errText(err)); loadCampaignData(); return; }
+      }
+      let pick = options[0]?.email || null;
+      const previews = {};
+      const prevHtml = (p) => p.ok ? `<b>To:</b> ${esc(p.to)}\n<b>Subject:</b> ${esc(p.subject)}\n\n${esc(p.text)}\n<span class="hint">${esc(p.note)}</span>` : `<span style="color:var(--danger)">Cannot be previewed: ${esc(p.error)}</span>`;
+      const draw = () => {
+        $('modalBody').innerHTML = `${marked ? `<p><b>${esc(marked.email)}</b> is marked as a wrong address${marked.closed ? ' and its conversation is closed' : ''}.</p>` : ''}
+          <p class="hint">Send email 1 to another address of the company: it waits as a draft in To approve and starts now, while the other addresses carry on. Or Skip: "Send email 1 to…" stays on the company.</p>
+          <div style="display:grid;gap:6px;">${options.map((x, i) => `<div style="padding:6px 0;border-bottom:1px solid var(--border);"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input type="radio" name="rtPick" data-rt="${i}" aria-label="Write to ${esc(x.email)}"${pick === x.email ? ' checked' : ''}>
+            <div style="flex:1;min-width:200px;"><b>${esc(x.name || x.email)}</b> <span class="hint">· ${esc(KIND_LABEL[x.kind] || '')}${x.role ? ' · ' + esc(x.role) : ''}</span>${x.name ? `<div class="hint">${esc(x.email)}</div>` : ''}${x.trust ? `<div>${trustPillHtml(x.trust, '', esc)}</div>` : ''}</div>
+            <button class="btn btn--ghost btn--sm" data-rtprev="${i}">Preview</button></div>
+            ${previews[x.email] ? `<div style="margin-top:6px;padding:8px;border:1px solid var(--border);border-radius:6px;font-size:0.8rem;white-space:pre-wrap;">${prevHtml(previews[x.email])}</div>` : ''}</div>`).join('')}</div>
+          ${options.length ? '' : '<p class="hint" style="margin-top:8px;">No other usable address on file. Add the right one to the contact in the Search CRM, then use "Send email 1 to…" on the company.</p>'}`;
+      };
+      openModal(`Send email 1 to… — ${e.companyName || 'company'}`, '', async () => {
+        if (!pick) { modalError('Choose an address, or Skip.'); return false; }
+        const res = (await callCampaign({ action: 'rightAddress', enrolmentId: e.id, email: pick })).data;
+        if (!res.ok) { modalError(WRONG_REFUSED[res.reason] || 'Not possible.'); return false; }
+        toast(`Email 1 to ${res.email} will wait in To approve.`);
+        loadCampaignData();
+        return true;
+      }, 'Send email 1');
+      $('modalCancel').textContent = 'Skip';
+      const restore = () => { $('modalCancel').textContent = 'Cancel'; loadCampaignData(); };
+      const obs = new MutationObserver(() => { if ($('modal').hidden) { obs.disconnect(); restore(); } });
+      obs.observe($('modal'), { attributes: true, attributeFilter: ['hidden'] });
+      draw();
+      $('modalBody').onclick = async (ev) => {
+        const t = ev.target.closest('[data-rt],[data-rtprev]'); if (!t) return;
+        if (t.dataset.rt !== undefined) { pick = options[+t.dataset.rt].email; return; }
+        const x = options[+t.dataset.rtprev]; t.disabled = true;
         try { previews[x.email] = (await callCampaign({ action: 'previewRecipient', enrolmentId: e.id, email: x.email })).data; } catch (err) { previews[x.email] = { ok: false, error: errText(err) }; }
         draw();
       };

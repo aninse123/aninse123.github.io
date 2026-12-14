@@ -4779,10 +4779,11 @@ function companyReachCardHtml(c){
     let first = '';
     if (single) {
       const isMail = t === 'email', k = isMail ? companyEmailTrust(c) : 'tool', conf = isMail && c.companyEmailConfirmedAt && String(c.companyEmailConfirmedFor || '').trim().toLowerCase() === String(single).trim().toLowerCase();
-      first = `<div class="contact-detail reach-row${k === 'bounced' ? ' prev' : ''}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span aria-hidden="true">${ICON[t]}</span>${reachLinkHtml(t, t === 'address' ? fullAddress(c) || single : single, k === 'bounced' ? 'text-decoration:line-through;' : '')}
+      const dead = k === 'bounced' || k === 'wrong'; // 14 Dec (outreach.wrongAddress): a wrong address is struck through like a bounced one
+      first = `<div class="contact-detail reach-row${dead ? ' prev' : ''}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span aria-hidden="true">${ICON[t]}</span>${reachLinkHtml(t, t === 'address' ? fullAddress(c) || single : single, dead ? 'text-decoration:line-through;' : '')}
         <span class="badge badge-blue" title="Used first">★ primary</span> ${trustPillHtml(k, isMail ? companyEmailTitle(c, dayOfTs) : 'From the registry or the Orbis database', esc, isMail ? companyEmailLabel(c) : null)} <span class="badge badge-grey" title="${(c.companyPrimaryChosen || {})[CR_SINGLES[t]] ? 'Chosen by the team; an Orbis import will not change it' : 'From the company record: the registry or Orbis (edit it in the company form, or ★ another one below)'}">${(c.companyPrimaryChosen || {})[CR_SINGLES[t]] ? 'Team' : 'Orbis'}</span>
         ${canEdit ? `<button class="btn btn--ghost btn--sm" data-ceedit="${t}" style="margin-left:auto;" title="Correct it in the company form (this value comes from the registry or Orbis)">Edit</button>` : ''}
-        ${isMail && canEdit && k !== 'bounced' ? `<button class="btn btn--ghost btn--sm" data-ceconfirm="1"${conf ? ' data-undo="1"' : ''} style="${canEdit ? '' : 'margin-left:auto;'}">${conf ? 'Unconfirm' : '✓ Confirm'}</button>` : ''}</div>`;
+        ${isMail && canEdit && !dead ? `<button class="btn btn--ghost btn--sm" data-ceconfirm="1"${conf ? ' data-undo="1"' : ''} style="${canEdit ? '' : 'margin-left:auto;'}">${conf ? 'Unconfirm' : '✓ Confirm'}</button>` : ''}${isMail && canEdit && k === 'wrong' ? ' <button class="btn btn--ghost btn--sm" data-cewrong="1" title="Take the Wrong address label off: campaigns may use it again">Not wrong</button>' : ''}</div>`;
     }
     return `<div style="margin-bottom:8px;"><div class="contact-detail" style="font-weight:600;">${label}</div>${first}${mine.map(e => reachRowHtml(e, canEdit, '', ICON[t])).join('')}</div>`;
   }).join('');
@@ -4811,9 +4812,15 @@ function wireCompanyReach(c){
   const redo = () => { renderCompanyPeople(c); renderOverview(c); };
   const run = async (list, change) => { const btn = document.getElementById('crSave'); if (btn) btn.disabled = true; try { await saveCompanyReach(c, list, change); redo(); } catch (err) { const er = document.getElementById('crErr'); if (er) { er.textContent = err.message; er.style.display = 'block'; } if (btn) btn.disabled = false; } };
   card.addEventListener('click', async (ev) => {
-    const t = ev.target.closest('[data-ceconfirm],[data-reachprimary],[data-reachconfirm],[data-reachedit],[data-reachdel],#crSave,#crCancel'); if (!t) return;
+    const t = ev.target.closest('[data-ceconfirm],[data-cewrong],[data-reachprimary],[data-reachconfirm],[data-reachedit],[data-reachdel],#crSave,#crCancel'); if (!t) return;
     ev.stopPropagation(); const own = (c.reach || []).slice();
     if (t.id === 'crCancel') { companyReachEditId = null; redo(); return; }
+    if (t.dataset.cewrong) { // 14 Dec (outreach.wrongAddress): the label comes off by hand
+      if (!confirm(`Take the Wrong address label off ${c.companyEmail}? Campaigns may write to it again.`)) return;
+      t.disabled = true;
+      try { await updateDoc(doc(db, 'searchCompanies', c.id), { companyEmailWrong: null, updatedAt: serverTimestamp() }); c.companyEmailWrong = null; try { await logAuto(c.id, 'company_edited', `${c.companyEmail} is no longer marked as a wrong address`); } catch (err) {} redo(); } catch (err) { alert('Error: ' + err.message); t.disabled = false; }
+      return;
+    }
     if (t.dataset.ceconfirm) {
       const undo = !!t.dataset.undo; t.disabled = true;
       const patch = undo ? { companyEmailConfirmedAt: null, companyEmailConfirmedBy: null, companyEmailConfirmedFor: null, companyEmailConfirmedVia: null } : { companyEmailConfirmedAt: new Date().toISOString(), companyEmailConfirmedBy: currentUser, companyEmailConfirmedFor: String(c.companyEmail).trim().toLowerCase(), companyEmailConfirmedVia: null };
@@ -6620,21 +6627,24 @@ let reachEditId = null;
 // 21 Oct (André): one row of a person's own list — the same on their page and on
 // the company's Contacts tab: ★ primary, status, note, who / when, then ★ ✎ ✕ — and
 // an Orbis value with Hide / Show. `pid` names the person on the Contacts tab.
-const REACH_STATUS = { ok: ['OK', ''], bounced: ['Bounced', 'badge-red'], old: ['Old', 'badge-grey'] };
+const REACH_STATUS = { ok: ['OK', ''], bounced: ['Bounced', 'badge-red'], old: ['Old', 'badge-grey'], wrong: ['Wrong address', 'badge-red'] };
+// 14 Dec (outreach.wrongAddress): "Wrong address" is set from a campaign; here it is only offered on an address that has it (choose OK to take it off)
+const reachStatusChoices = (e) => Object.entries(REACH_STATUS).filter(([k]) => k !== 'wrong' || e.status === 'wrong');
+const reachDead = (e) => e.status === 'bounced' || e.status === 'wrong';
 const reachDay = (iso) => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; };
 function reachRowHtml(e, canEdit, pid = '', icon = ''){
   const P = pid ? ` data-pid="${esc(pid)}"` : '';
   const TL = isOn('contacts.trustLabels'), tk = TL ? trustOf(e) : null; // 30 Oct: one status, Bounced replaces the others
-  return `<div class="contact-detail reach-row${e.status === 'bounced' ? ' prev' : ''}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-      ${icon ? `<span aria-hidden="true">${icon}</span>` : ''}${reachLinkHtml(e.type, e.value, e.status === 'bounced' ? 'text-decoration:line-through;' : '')}
+  return `<div class="contact-detail reach-row${reachDead(e) ? ' prev' : ''}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      ${icon ? `<span aria-hidden="true">${icon}</span>` : ''}${reachLinkHtml(e.type, e.value, reachDead(e) ? 'text-decoration:line-through;' : '')}
       ${e.primary ? '<span class="badge badge-blue" title="Used first">★ primary</span>' : ''}
-      ${TL ? trustPillHtml(tk, trustTitle(e, reachDay), esc) : ''}${e.status && e.status !== 'ok' && !(TL && e.status === 'bounced') ? `<span class="badge ${REACH_STATUS[e.status][1]}">${REACH_STATUS[e.status][0]}</span>` : ''}
+      ${TL ? trustPillHtml(tk, trustTitle(e, reachDay), esc) : ''}${e.status && e.status !== 'ok' && REACH_STATUS[e.status] && !(TL && e.status === 'bounced') && !(TL && e.status === 'wrong') ? `<span class="badge ${REACH_STATUS[e.status][1]}">${REACH_STATUS[e.status][0]}</span>` : ''}
       ${e.note ? `<span class="hint">${esc(e.note)}</span>` : ''}
       <span class="hint">· ${esc(e.source === 'manual' ? 'you' : e.source)}${e.addedBy ? ', ' + esc(String(e.addedBy).split('@')[0]) : ''}${e.addedAt ? ', ' + esc(reachDay(e.addedAt)) : ''}</span>
       ${canEdit ? `<span style="margin-left:auto;display:inline-flex;gap:4px;">
         ${TL && (e.confirmedAt || tk === 'tool' || tk === 'unverified') ? `<button class="btn btn--ghost btn--sm" data-reachconfirm="${esc(e.id)}"${e.confirmedAt ? ' data-undo="1"' : ''}${P} title="${e.confirmedAt ? 'Take back your confirmation' : 'You have checked it: mark as Confirmed'}">${e.confirmedAt ? 'Unconfirm' : '✓ Confirm'}</button>` : ''}
         ${e.primary ? '' : `<button class="btn btn--ghost btn--sm" data-reachprimary="${esc(e.id)}"${P} title="Use this one first">★</button>`}
-        <select class="field" data-reachstatus="${esc(e.id)}"${P} style="width:auto;padding:2px 6px;font-size:0.75rem;" aria-label="Status">${Object.entries(REACH_STATUS).map(([k, [l]]) => `<option value="${k}"${(e.status || 'ok') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        <select class="field" data-reachstatus="${esc(e.id)}"${P} style="width:auto;padding:2px 6px;font-size:0.75rem;" aria-label="Status">${reachStatusChoices(e).map(([k, [l]]) => `<option value="${k}"${(e.status || 'ok') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
         <button class="btn btn--icon btn--ghost" data-reachedit="${esc(e.id)}"${P} title="Edit">✎</button>
         <button class="btn btn--icon btn--danger" data-reachdel="${esc(e.id)}"${P} title="Delete">✕</button></span>` : ''}
     </div>`;

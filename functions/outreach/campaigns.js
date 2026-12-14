@@ -1811,6 +1811,7 @@ async function pathsPreview({ campaignId, paths, steps }) {
 // emails, so it needs "approve" like approving drafts.
 const CAMPAIGN_ACTION_PERM = {
   save: "out.campaigns", duplicate: "out.campaigns", delete: "out.campaigns", preview: "out.campaigns", enrol: "out.campaigns", recipientsPreview: "out.campaigns", recipientsFor: "out.campaigns", setRecipients: "out.campaigns", previewRecipient: "out.campaigns", tracksFor: "out.campaigns", restartCompany: "out.campaigns", retryAddress: "out.campaigns",
+  markWrongAddress: "out.campaigns", rightAddress: "out.campaigns", // 14 Dec: Wrong address
   enrolment: "out.campaigns", previewPeople: "out.campaigns", enrolPeople: "out.campaigns",
   requestStart: "out.campaigns", returnStart: "out.approve", runNow: "out.approve", sendNow: "out.approve",
   approve: "out.approve", skipDraft: "out.approve", unapprove: "out.approve", completeTask: "out.tasks", updateTask: "out.tasks", setDoNotContact: "search.edit",
@@ -1820,6 +1821,14 @@ const CAMPAIGN_ACTION_PERM = {
   pathsPreview: "out.campaigns", // campaign paths (27 Oct)
   setPath: "out.campaigns", // 20 Nov: path set by hand
 };
+// 14 Dec (switch outreach.wrongAddress): On for this site, or Test (testers) on a test campaign only.
+async function wrongAddressGate(request, data) {
+  await Feat.requireFeature(request, "outreach.wrongAddress");
+  if (Feat.stateOf(await Feat.getFlags(), "outreach.wrongAddress", Feat.siteOf(request)) === "on") return;
+  const en = data.enrolmentId ? await db().doc(`outreachEnrolments/${data.enrolmentId}`).get() : null;
+  const camp = en?.exists ? await db().doc(`outreachCampaigns/${en.data().campaignId}`).get() : null;
+  if (!(camp?.exists && camp.data().isTest)) fail("failed-precondition", "test_only", "Wrong address is in Test: only on test campaigns for now.");
+}
 function campaignActionPerm(data) {
   // Starting / resuming sends emails; finishing ends a live campaign.
   if (data.action === "setStatus") return ["active", "finished"].includes(data.status) ? "out.approve" : "out.campaigns";
@@ -1848,11 +1857,12 @@ exports.outreachCampaign = onCall({ region: REGION, timeoutSeconds: 300, memory:
   if (["tracksFor", "restartCompany"].includes(data.action) || (data.action === "setRecipients" && data.all === true)) await Feat.requireFeature(request, "outreach.multiRecipient"); // 30 Oct
   if (data.action === "setPath") await Feat.requireFeature(request, "outreach.paths", "outreach.pathOverride"); // 20 Nov
   if (data.action === "retryAddress") await Feat.requireFeature(request, "outreach.multiRecipient", "outreach.bounceRetry", "contacts.trustLabels"); // 17 Nov: Try another address…
+  if (["markWrongAddress", "rightAddress"].includes(data.action)) await wrongAddressGate(request, data); // 14 Dec: Wrong address (Test: test campaigns only)
   if (data.action === "sendNow" || (data.action === "save" && data.campaign?.sendAllAtOnce === true)) await Feat.requireFeature(request, "outreach.sendAllNow"); // 28 Oct
   if (data.action === "save" && Array.isArray(data.campaign?.cc) && data.campaign.cc.length) await Feat.requireFeature(request, "outreach.campaignCc"); // 28 Oct
   if (data.action === "updateTask" && (data.letterText !== undefined || data.signer === "both")) await Feat.requireFeature(request, "outreach.letterTools"); // 29 Oct: a letter's own text and envelope, signed by both
   if (!["setDoNotContact", "related", "emailName"].includes(data.action)) {
-    let sub = ["previewPeople", "enrolPeople"].includes(data.action) ? "outreach.people" : ["enrol", "preview", "recipientsPreview", "recipientsFor", "setRecipients", "previewRecipient", "tracksFor", "restartCompany", "retryAddress", "runNow", "setPath"].includes(data.action) ? "outreach.campaigns" : null;
+    let sub = ["previewPeople", "enrolPeople"].includes(data.action) ? "outreach.people" : ["enrol", "preview", "recipientsPreview", "recipientsFor", "setRecipients", "previewRecipient", "tracksFor", "restartCompany", "retryAddress", "markWrongAddress", "rightAddress", "runNow", "setPath"].includes(data.action) ? "outreach.campaigns" : null;
     if (data.action === "save") {
       let aud = data.campaign?.audienceType;
       if (!aud && data.campaignId) { const c = await db().doc(`outreachCampaigns/${data.campaignId}`).get(); aud = c.exists ? c.data().audienceType : null; }
@@ -1865,7 +1875,7 @@ exports.outreachCampaign = onCall({ region: REGION, timeoutSeconds: 300, memory:
   if (!canApprove) {
     const targets = [];
     if (["save", "enrol", "enrolPeople"].includes(data.action)) targets.push(data.campaignId);
-    if (["setRecipients", "restartCompany", "retryAddress", "setPath"].includes(data.action)) { const en = data.enrolmentId ? await db().doc(`outreachEnrolments/${data.enrolmentId}`).get() : null; if (en?.exists) targets.push(en.data().campaignId); }
+    if (["setRecipients", "restartCompany", "retryAddress", "setPath"].includes(data.action) || ["markWrongAddress", "rightAddress"].includes(data.action)) { const en = data.enrolmentId ? await db().doc(`outreachEnrolments/${data.enrolmentId}`).get() : null; if (en?.exists) targets.push(en.data().campaignId); } // 14 Dec: Wrong address too
     if (data.action === "enrolment") {
       // Removing, pausing or moving someone in a running campaign is a change too.
       const en = data.enrolmentId ? await db().doc(`outreachEnrolments/${data.enrolmentId}`).get() : null;
@@ -1907,6 +1917,8 @@ exports.outreachCampaign = onCall({ region: REGION, timeoutSeconds: 300, memory:
       case "tracksFor": return await Tracks.tracksFor(data.enrolmentId);
       case "restartCompany": return await Tracks.restartCompany(data, caller);
       case "retryAddress": return await Tracks.retryAddress(data, caller);
+      case "markWrongAddress": return await require("./wrong_address").markWrongAddress(data, caller, { threadClose: await Feat.isOnFor(request, "outreach.threadClose") });
+      case "rightAddress": return await Tracks.rightAddress(data, caller);
       case "runNow": return await runNow(data, caller);
       case "sendNow": return await sendNow(data, caller);
       case "enrol": return await enrol(data, caller, { oneInbox, usePeople, ownerAware, relatedActivity, trust: await Feat.isOnFor(request, "contacts.trustLabels") });

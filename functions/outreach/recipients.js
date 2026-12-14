@@ -146,7 +146,8 @@ async function companyRecipients(companyId, company, { usePeople = false, trust 
     seen.add(email);
     const { trust: given, ...rest } = r;
     const t = T ? given || "confirmed" : null;
-    out.push({ ...rest, email, personal: isFreeMail(domainOf(email)), ...(T ? { trust: t, ...(Trust.usable(t, T.includeUnverified) ? {} : { blocked: true }) } : {}) });
+    // 14 Dec (outreach.wrongAddress): an address marked "Wrong address" is blocked whatever the trust switch says
+    out.push({ ...rest, email, personal: isFreeMail(domainOf(email)), ...(T ? { trust: t, ...(Trust.usable(t, T.includeUnverified) ? {} : { blocked: true }) } : given === "wrong" ? { trust: "wrong", blocked: true } : {}) });
   };
   if (company?.companyEmail) add({ kind: "company", email: company.companyEmail, name: "", role: "Company address", rank: 0, trust: Trust.companyEmailTrust(company) }); // registry / Orbis = tool-verified; confirmed or bounced when that address was
   // 30 Oct (switch contacts.trustLabels): the company's other general addresses (searchCompanies.reach), in order, after the
@@ -177,6 +178,16 @@ async function companyRecipients(companyId, company, { usePeople = false, trust 
   return out;
 }
 
+// 14 Dec (switch outreach.wrongAddress): is this address marked "Wrong address" on the company itself (its general address, its other
+// general addresses, its typed contacts)? A person's wrong address is a reach entry with status "wrong" and is never listed at all.
+function wrongOnCompany(company, email) {
+  const e = normEmail(email);
+  if (!e || !company) return false;
+  if (company.companyEmailWrong && normEmail(company.companyEmailWrong.email) === e && normEmail(company.companyEmail) === e) return true;
+  if ((company.reach || []).some((x) => x && x.type === "email" && x.status === "wrong" && normEmail(x.value) === e)) return true;
+  return (company.contacts || []).some((ct) => ct && ct.status === "wrong" && normEmail(ct.email) === e);
+}
+
 // Campaign "Send to" (spec 3b): company | primary_contact | best_person, each
 // falling back to the company address.
 function pickByPolicy(all, policy) {
@@ -205,7 +216,7 @@ function pickByPolicy(all, policy) {
 // exceeds `max` (1 to 3). Returns the recipients in the order they will be written to (the first is the first track).
 const ADDRESS_MODES = ["one", "person_company", "people", "all"];
 function pickAddresses(all, { mode = "one", max = 3, policy = "company" } = {}) {
-  const usable = all.filter((r) => !r.blocked && r.trust !== "bounced");
+  const usable = all.filter((r) => !r.blocked && r.trust !== "bounced" && r.trust !== "wrong");
   const cap = Math.max(1, Math.min(3, Number(max) || 3));
   if (!ADDRESS_MODES.includes(mode) || mode === "one") { const one = pickByPolicy(all, policy); return one ? [one] : []; }
   const company = usable.find((r) => r.kind === "company") || null;
@@ -222,4 +233,4 @@ function pickAddresses(all, { mode = "one", max = 3, policy = "company" } = {}) 
   return uniq.slice(0, mode === "person_company" ? Math.min(2, cap) : cap);
 }
 
-module.exports = { ADDRESS_MODES, pickAddresses, companyRecipients, pickByPolicy, rankPerson, isGuoPerson, personEmails, personValues, personEmailsFor, personEmailsTrust, companyDomains, CORPORATE_HOLDER };
+module.exports = { ADDRESS_MODES, pickAddresses, companyRecipients, wrongOnCompany, pickByPolicy, rankPerson, isGuoPerson, personEmails, personValues, personEmailsFor, personEmailsTrust, companyDomains, CORPORATE_HOLDER };

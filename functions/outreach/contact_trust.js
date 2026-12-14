@@ -14,6 +14,7 @@ const STATUS = {
   tool: "Tool-verified",
   unverified: "Not verified",
   bounced: "Bounced",
+  wrong: "Wrong address", // 14 Dec (switch outreach.wrongAddress): marked wrong from a campaign; blocked like a bounce
 };
 
 // entry: a reach entry, or { origin: "database" | "team", type } for a value that has no entry
@@ -21,6 +22,7 @@ const STATUS = {
 function trustOf(entry) {
   const e = entry || {};
   if (e.status === "bounced") return "bounced";
+  if (e.status === "wrong") return "wrong"; // 14 Dec: marked "Wrong address" (it reached someone else); replaces every other status
   if (e.confirmedAt) return "confirmed";
   const origin = e.origin || "team";
   if (origin === "team" || origin === "person") return "confirmed";
@@ -38,7 +40,8 @@ function companyEmailEntry(c) {
   const e = lc(c && c.companyEmail);
   const bounced = !!(c && c.companyEmailBounce && lc(c.companyEmailBounce.email) === e);
   const confirmed = !!(c && c.companyEmailConfirmedAt && lc(c.companyEmailConfirmedFor) === e);
-  return { origin: "database", type: "email", status: bounced ? "bounced" : "ok", confirmedAt: confirmed ? c.companyEmailConfirmedAt : null, confirmedBy: confirmed ? c.companyEmailConfirmedBy || null : null };
+  const wrong = !bounced && !!(c && c.companyEmailWrong && lc(c.companyEmailWrong.email) === e); // 14 Dec (outreach.wrongAddress)
+  return { origin: "database", type: "email", status: bounced ? "bounced" : wrong ? "wrong" : "ok", confirmedAt: confirmed ? c.companyEmailConfirmedAt : null, confirmedBy: confirmed ? c.companyEmailConfirmedBy || null : null };
 }
 const companyEmailTrust = (c) => trustOf(companyEmailEntry(c));
 
