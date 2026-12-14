@@ -17,6 +17,10 @@ const trackId = (rootId, n) => `${rootId}__t${n}`;
 const rootOf = (id, e) => (e && e.trackOf) || id;
 const campaigns = () => require("./campaigns"); // lazy: campaigns requires this module's callers
 const ts = (d) => Timestamp.fromDate(d);
+// 14 Dec (switch outreach.wrongAddress): an address marked "Wrong address" by hand. Like a bounce, it does not end the company's other
+// addresses; unlike one, it is not counted as a bounce. Only ever written while the switch is on.
+const WRONG = /^Wrong address/;
+const isWrong = (e) => !!e && e.status === "stopped" && WRONG.test(e.stopReason || "");
 
 // One extra address of a company: a sibling enrolment of the first one, waiting to start once email 1 of the first has gone out.
 // isExtra: an extra address of the same company (not a replacement after a bounce, which takes the first one's place).
@@ -75,7 +79,7 @@ async function startTracks(campaign, now, report = {}) {
     const t = d.data();
     const rootSnap = await db().doc(`outreachEnrolments/${t.trackOf}`).get();
     const root = rootSnap.exists ? rootSnap.data() : null;
-    if (!root || ["replied", "removed", "moved"].includes(root.status) || (root.status === "stopped" && !/bounce/i.test(root.stopReason || ""))) {
+    if (!root || ["replied", "removed", "moved"].includes(root.status) || (root.status === "stopped" && !/bounce/i.test(root.stopReason || "") && !isWrong(root))) {
       await campaigns().endEnrolment(d.ref, "removed", "The company's first email will not go out"); continue;
     }
     if (!root.threadId && !((root.currentStep || 0) > 0)) continue; // email 1 to the first address has not gone out yet
@@ -285,16 +289,76 @@ async function retryAddress({ enrolmentId, email }, caller, now = new Date()) {
   if (used.has(em)) return no("already_used");
   if (await store.findSuppression(em)) return no("suppressed");
   const last = bounced.slice().sort((a, b) => (b.endedAt?.toMillis?.() || 0) - (a.endedAt?.toMillis?.() || 0))[0];
+  const id = await startNewAddress({ e, all, root, rootId, co, camp, r, em, caller, now, extra: { fallbackFrom: normEmail(last.recipient?.email || last.contactEmail) || null, retryBy: caller } });
+  return { ok: true, id, email: em };
+}
+
+// The address chosen gets email 1 as a new track of the company: a draft in To approve (forceApproval), starting now, outside the
+// address cap (shared by "Try another address…" and "Wrong address" → "Send email 1 to…"). The company is held by the campaign on
+// this address, unless one of its other addresses here still runs and already holds it.
+async function startNewAddress({ e, all, root, rootId, co, camp, r, em, caller, now, extra = {} }) {
+  const { fallbackFrom = null, ...rest } = extra;
   const n = all.reduce((m, x) => Math.max(m, x.trackIndex || 0), 0) + 1, id = trackId(rootId, n);
-  const doc = trackDoc(root, rootId, n, { ...r, email: em }, caller, { late: true, fallbackFrom: normEmail(last.recipient?.email || last.contactEmail) || null });
-  await db().doc(`outreachEnrolments/${id}`).set({ ...doc, status: "active", nextActionAt: ts(now), startedAt: ts(now), retryBy: caller,
+  const doc = trackDoc(root, rootId, n, { ...r, email: em }, caller, { late: true, fallbackFrom });
+  await db().doc(`outreachEnrolments/${id}`).set({ ...doc, status: "active", nextActionAt: ts(now), startedAt: ts(now), ...rest,
     ...(root.pathId ? { pathId: root.pathId, pathName: root.pathName || null } : {}) });
   await db().doc(`outreachEnrolments/${rootId}`).update({ multiRecipient: true, tracksBy: caller, tracksAt: FieldValue.serverTimestamp() });
   if (!camp.isTest) {
-    await db().doc(`searchCompanies/${e.companyId}`).update({ activeCampaignId: e.campaignId, activeCampaignName: camp.name || "", activeEnrolmentId: id, campaignChangedAt: FieldValue.serverTimestamp(),
+    const held = co.activeCampaignId === e.campaignId && all.some((x) => x.id === co.activeEnrolmentId && LIVE_ENROLMENT.includes(x.status));
+    await db().doc(`searchCompanies/${e.companyId}`).update({ ...(held ? {} : { activeCampaignId: e.campaignId, activeCampaignName: camp.name || "", activeEnrolmentId: id, campaignChangedAt: FieldValue.serverTimestamp() }),
       ...(co.outreachStatus === "bounced" ? { outreachStatus: "contacted", updatedAt: FieldValue.serverTimestamp() } : {}) }); // a reply then counts as replied
   }
+  return id;
+}
+
+// 14 Dec (switch outreach.wrongAddress): after "Wrong address", email 1 to the right address. The company must have an address marked
+// wrong in this campaign; the others may still be running (unlike "Try another address…"), and the address cap does not apply.
+async function rightAddress({ enrolmentId, email }, caller, now = new Date()) {
+  const no = (reason) => ({ ok: false, reason });
+  const em = normEmail(email);
+  if (!enrolmentId || !em) return no("address_required");
+  const e = (await db().doc(`outreachEnrolments/${enrolmentId}`).get()).data();
+  if (!e || !e.companyId) return no("not_found");
+  const [cs, cp, sibs] = await Promise.all([
+    db().doc(`searchCompanies/${e.companyId}`).get(), db().doc(`outreachCampaigns/${e.campaignId}`).get(),
+    db().collection("outreachEnrolments").where("companyId", "==", e.companyId).where("campaignId", "==", e.campaignId).get(),
+  ]);
+  if (!cs.exists) return no("not_found");
+  const co = cs.data(), camp = cp.exists ? cp.data() : {};
+  if (!["active", "paused"].includes(camp.status)) return no("campaign_not_running");
+  if (co.doNotContact?.on) return no("do_not_contact");
+  if (co.outreachStatus === "unsubscribed") return no("unsubscribed");
+  const all = sibs.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const wrong = all.filter(isWrong);
+  if (!wrong.length) return no("not_wrong");
+  if (all.some((x) => x.status === "replied")) return no("replied");
+  if (!camp.isTest && co.activeCampaignId && co.activeCampaignId !== e.campaignId) return no("other_campaign");
+  const rootId = rootOf(enrolmentId, e);
+  const root = all.find((x) => x.id === rootId);
+  if (!root) return no("not_found");
+  const opts = await rightAddressOptions({ co, camp, all, companyId: e.companyId });
+  const r = opts.find((x) => x.email === em);
+  if (!r) {
+    const any = (await companyRecipients(e.companyId, co, { usePeople: true, trust: { on: true, includeUnverified: !!camp.useUnverified } })).find((x) => normEmail(x.email) === em);
+    return no(!any ? "unknown_address" : any.trust === "wrong" ? "wrong_address" : any.trust === "bounced" ? "bounced_address" : any.blocked ? "blocked_address" : usedIn(all).has(em) ? "already_used" : "suppressed");
+  }
+  const last = wrong.slice().sort((a, b) => (b.wrongAddress?.at?.toMillis?.() || 0) - (a.wrongAddress?.at?.toMillis?.() || 0))[0];
+  const id = await startNewAddress({ e, all, root, rootId, co, camp, r, em, caller, now, extra: { wrongFrom: normEmail(last.recipient?.email || last.contactEmail) || null, rightBy: caller } });
   return { ok: true, id, email: em };
+}
+const usedIn = (all) => new Set(all.flatMap((x) => [x.recipient?.email, x.contactEmail, ...(x.recipientTried || [])]).map(normEmail).filter(Boolean));
+// The company's addresses that can get email 1 now: usable by this campaign, not bounced or wrong, not written to in this campaign, not suppressed.
+async function rightAddressOptions({ co, camp, all, companyId }) {
+  const used = usedIn(all);
+  const cands = await companyRecipients(companyId, co, { usePeople: true, trust: { on: true, includeUnverified: !!camp.useUnverified } });
+  const out = [];
+  for (const x of cands) {
+    const em = normEmail(x.email);
+    if (x.blocked || x.trust === "bounced" || x.trust === "wrong" || used.has(em)) continue;
+    if (await store.findSuppression(em)) continue;
+    out.push({ ...x, email: em });
+  }
+  return out;
 }
 
 // For the company's page: the tracks of one enrolment and where each is.
@@ -310,4 +374,4 @@ async function tracksFor(enrolmentId) {
   };
 }
 
-module.exports = { syncTracks, startTracks, applyAddressMode, onHardBounce, addAlternateAddress, retryAddress, hasTracks, restartCompany, tracksFor, rootOf, MAX_TRACKS };
+module.exports = { syncTracks, startTracks, applyAddressMode, onHardBounce, addAlternateAddress, retryAddress, rightAddress, rightAddressOptions, isWrong, WRONG, hasTracks, restartCompany, tracksFor, rootOf, MAX_TRACKS };

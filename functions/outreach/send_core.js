@@ -21,7 +21,7 @@ const { buildContext, renderTemplate, buildPlainEmail, buildQuote, replySubject,
 const { sendEmail, ResendError } = require("./resend");
 const store = require("./store");
 const Audience = require("./audience"); // metrics by audience (30 Nov)
-const { companyRecipients } = require("./recipients");
+const { companyRecipients, wrongOnCompany } = require("./recipients");
 const Files = require("./files"); // 3 Nov: attachments (switch outreach.attachments)
 
 const { db, FieldValue, Timestamp } = store;
@@ -148,6 +148,9 @@ async function prepareEmail(opts) {
   // ── Recipient checks ──
   const redirect = isTest && opts.redirectTo ? normEmail(opts.redirectTo) : null;
   const intended = normEmail(replyLists ? replyLists.to[0] : isReply ? thread.contactEmail : person ? person.email : (recipient ? recipient.email : (opts.to || company?.companyEmail)));
+  // 14 Dec (switch outreach.wrongAddress): an address marked "Wrong address" gets no new outreach, like a bounced one (without the suppression list).
+  // Only ever set while the switch is on, so with it Off nothing changes here.
+  if (!isReply && !person && company && (recipient?.trust === "wrong" || wrongOnCompany(company, intended))) fail("failed-precondition", "wrong_address", `${intended} is marked as a wrong address for ${company.name || "this company"}.`);
   // Test mode: the email goes to the approved test address; the intended
   // recipient is only used for the wording and recorded as redirectedFrom.
   const to = normEmail(replyLists ? replyLists.to[0] : isReply ? thread.contactEmail : (redirect || (isTest && (recipient || person) ? (opts.to || intended) : intended)));

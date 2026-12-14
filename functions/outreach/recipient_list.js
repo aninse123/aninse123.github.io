@@ -65,13 +65,15 @@ async function setRecipients({ enrolmentId, emails, all }, caller, { deps, multi
   const byEmail = new Map(cur.list.map((r) => [r.email, r]));
   // 3 Nov: the first address, once email 1 has gone to it, stays first even if it has since bounced or been stopped: it is not written
   // to again, so it is neither checked nor counted towards the limit (the others can use its place).
-  const deadFirst = !!cur.locked && want.length > 0 && want[0] === normEmail(e.recipient?.email) && (e.status === "stopped" || !!byEmail.get(want[0])?.blocked || byEmail.get(want[0])?.trust === "bounced");
+  // 14 Dec (outreach.wrongAddress): a first address marked "Wrong address" counts the same (its enrolment is stopped with that reason, its contact labelled wrong).
+  const deadFirst = !!cur.locked && want.length > 0 && want[0] === normEmail(e.recipient?.email) && (e.status === "stopped" || Tracks.isWrong(e) || !!byEmail.get(want[0])?.blocked || ["bounced", "wrong"].includes(byEmail.get(want[0])?.trust));
   const counted = deadFirst ? want.slice(1) : want;
   if (all && counted.length > Tracks.MAX_TRACKS) fail("invalid-argument", "too_many_tracks", `At most ${Tracks.MAX_TRACKS} addresses can each get an email.`);
   for (const [i, em] of want.entries()) {
     if (deadFirst && i === 0) continue;
     const r = byEmail.get(em);
     if (!r) fail("invalid-argument", "unknown_address", `${em} is not one of this company's addresses.`);
+    if (r.trust === "wrong") fail("failed-precondition", "wrong_address", `${em} is marked as a wrong address.`); // 14 Dec
     if (r.blocked) fail("failed-precondition", "blocked_address", `${em} is not verified and this campaign does not use unverified addresses.`);
     if (r.trust === "bounced") fail("failed-precondition", "bounced_address", `${em} has bounced.`);
   }
